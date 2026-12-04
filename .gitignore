@@ -1,0 +1,44 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+*.key
+*.pem
+secrets.json
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+.venv/
+backend/venv/
+backend/.venv/
+backend/logs/
+backend/staticfiles/
+backend/media/
+.pytest_cache/
+*.log
+celerybeat-schedule
+celerybeat.pid
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+dist/
+build/
+.next/
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+
+# Added by Project Command Center AI Agent
+*.pyc
