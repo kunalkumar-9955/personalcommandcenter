@@ -51,11 +51,25 @@ class SystemSettingsView(APIView):
                 "theme": s.theme,
                 "notifications_enabled": s.notifications_enabled,
                 "auto_sync_enabled": s.auto_sync_enabled,
+                "default_deployment_provider": s.default_deployment_provider,
+                "deployment_policy": s.deployment_policy,
+                "auto_paid_upgrade_enabled": s.auto_paid_upgrade_enabled,
+                "auto_paid_resource_creation_enabled": s.auto_paid_resource_creation_enabled,
             }
         )
 
     def patch(self, request):
         s = SystemSettings.get_settings()
+        if request.data.get("auto_paid_upgrade_enabled") is True:
+            return Response(
+                {"detail": "Paid upgrades are permanently disabled by deployment policy."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if request.data.get("auto_paid_resource_creation_enabled") is True:
+            return Response(
+                {"detail": "Automatic paid resource creation is permanently disabled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         for field in (
             "sync_github_interval",
             "sync_deployment_interval",
@@ -65,6 +79,10 @@ class SystemSettingsView(APIView):
             "theme",
             "notifications_enabled",
             "auto_sync_enabled",
+            "default_deployment_provider",
+            "deployment_policy",
+            "auto_paid_upgrade_enabled",
+            "auto_paid_resource_creation_enabled",
         ):
             if field in request.data:
                 setattr(s, field, request.data[field])

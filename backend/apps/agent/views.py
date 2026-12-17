@@ -277,6 +277,117 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    @action(detail=False, methods=["get"], url_path="cloudflare-compatibility")
+    def cloudflare_compatibility(self, request):
+        projects = Project.objects.filter(
+            is_archived=False,
+            is_removed_from_inventory=False,
+            is_automation_excluded=False,
+            is_technical=True,
+        ).order_by("friendly_name")
+        results = []
+        counts = {
+            "total": 0,
+            "compatible": 0,
+            "changes": 0,
+            "not_compatible": 0,
+            "paid_required": 0,
+            "needs_configuration": 0,
+            "successful": 0,
+            "failed": 0,
+        }
+        for project in projects:
+            task = AgentTask.objects.filter(project=project).order_by("-updated_at").first()
+            compatibility = (
+                (task.deployment_plan or {}).get("cloudflare_compatibility")
+                if task
+                else None
+            )
+            if not compatibility:
+                analyzer = ProjectAnalyzer(project, request.user)
+                try:
+                    task = analyzer.run_full_analysis()
+                    compatibility = (task.deployment_plan or {}).get("cloudflare_compatibility") or {}
+                except Exception as exc:
+                    compatibility = {
+                        "status": "NEEDS CONFIGURATION",
+                        "reason": str(exc),
+                        "missing_configuration": ["Project analysis could not complete"],
+                    }
+            status_name = compatibility.get("status", "NEEDS CONFIGURATION")
+            counts["total"] += 1
+            if status_name == "CLOUDFLARE FREE COMPATIBLE":
+                counts["compatible"] += 1
+            elif status_name == "COMPATIBLE WITH CHANGES":
+                counts["changes"] += 1
+            elif status_name == "NOT COMPATIBLE WITH CLOUDFLARE FREE":
+                counts["not_compatible"] += 1
+            elif status_name == "PAID SERVICE REQUIRED":
+                counts["paid_required"] += 1
+            else:
+                counts["needs_configuration"] += 1
+            if task and task.status == AgentTaskStatus.COMPLETED:
+                counts["successful"] += 1
+            if task and task.status in [AgentTaskStatus.FAILED, AgentTaskStatus.BLOCKED]:
+                counts["failed"] += 1
+            results.append({
+                "project_id": str(project.id),
+                "project_name": project.friendly_name,
+                "frontend": compatibility.get("frontend", "Not documented"),
+                "backend": compatibility.get("backend", "Not documented"),
+                "database": compatibility.get("database", "Not documented"),
+                "status": status_name,
+                "estimated_resources": compatibility.get("estimated_resources", "Unknown"),
+                "deployment_provider": project.deployments.filter(is_active=True).values_list("provider", flat=True).first(),
+                "reason": compatibility.get("reason", "Not documented"),
+                "required_changes": compatibility.get("required_changes", []),
+                "alternative_provider": compatibility.get("alternative_provider"),
+                "alternative_tier": compatibility.get("alternative_tier", "Unknown"),
+            })
+        return Response({"counts": counts, "projects": results})
+
+    @action(detail=False, methods=["post"], url_path="deploy-eligible")
+    def deploy_eligible(self, request):
+        report = []
+        projects = Project.objects.filter(
+            is_archived=False,
+            is_removed_from_inventory=False,
+            is_automation_excluded=False,
+            is_technical=True,
+        )
+        for project in projects:
+            analyzer = ProjectAnalyzer(project, request.user)
+            try:
+                task = analyzer.run_full_analysis()
+            except Exception as exc:
+                report.append({
+                    "project": project.friendly_name,
+                    "status": "SKIPPED",
+                    "reason": str(exc),
+                })
+                continue
+            compatibility = (task.deployment_plan or {}).get("cloudflare_compatibility") or {}
+            status_name = compatibility.get("status")
+            if status_name != "CLOUDFLARE FREE COMPATIBLE":
+                report.append({
+                    "project": project.friendly_name,
+                    "status": "SKIPPED",
+                    "reason": compatibility.get("reason", status_name or "No compatibility result"),
+                    "alternative_provider": compatibility.get("alternative_provider"),
+                })
+                continue
+            report.append({
+                "project": project.friendly_name,
+                "status": "BLOCKED",
+                "reason": "Cloudflare provider execution is not available in this application build. No provider fallback or paid resource was used.",
+                "alternative_provider": "Configure a verified Cloudflare provider implementation and account.",
+            })
+        return Response({
+            "default_provider": "cloudflare",
+            "deployment_policy": "free_only",
+            "report": report,
+        })
+
     @action(detail=False, methods=["post"], url_path="analyze")
     def analyze(self, request):
         """Trigger analysis for a single project or all projects."""
@@ -502,6 +613,12 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         except Project.DoesNotExist:
             return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
 
+        if project.is_automation_excluded or project.is_removed_from_inventory:
+            return Response(
+                {"error": "This project is excluded or removed and cannot be deployed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         existing_task = AgentTask.objects.filter(project=project).first()
         if existing_task:
             if existing_task.status == AgentTaskStatus.EXECUTING:
@@ -512,9 +629,13 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
                     },
                     status=status.HTTP_200_OK,
                 )
-            # Explicit user action clears previous exclusion/completion so fresh analysis runs
-            if existing_task.is_excluded or existing_task.status in [
-                AgentTaskStatus.CANCELLED,
+            if existing_task.is_excluded or existing_task.status == AgentTaskStatus.CANCELLED:
+                return Response(
+                    {"error": "This project was cancelled or excluded and cannot be deployed."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # Explicit user action clears previous completed/rejected state so fresh analysis runs
+            if existing_task.status in [
                 AgentTaskStatus.COMPLETED,
                 AgentTaskStatus.REJECTED,
             ]:
@@ -533,6 +654,20 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         effective_mode = mode
         if mode == AgentTaskType.DEPLOY_ONLY and not has_github:
             effective_mode = AgentTaskType.FULL_PIPELINE
+
+        if effective_mode in [AgentTaskType.DEPLOY_ONLY, AgentTaskType.FULL_PIPELINE]:
+            compatibility = (task.deployment_plan or {}).get("cloudflare_compatibility") or {}
+            compatibility_status = compatibility.get("status")
+            if compatibility_status and compatibility_status != "CLOUDFLARE FREE COMPATIBLE":
+                return Response(
+                    {
+                        "error": "CLOUDFLARE FREE DEPLOYMENT NOT SUPPORTED",
+                        "compatibility": compatibility,
+                        "blocked": True,
+                        "task": AgentTaskSerializer(task).data,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         # Security check before any push
         secrets = (task.git_plan or {}).get("secrets_detected", [])

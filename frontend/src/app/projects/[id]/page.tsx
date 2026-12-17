@@ -50,6 +50,7 @@ import { useSyncEvents } from "@/hooks/useSyncStatus";
 import { PlanReviewModal } from "@/components/agent/PlanReviewModal";
 import { ExecutionLogsModal } from "@/components/agent/ExecutionLogsModal";
 import { ProjectDetailGovernanceSection } from "@/components/projects/ProjectDetailGovernanceSection";
+import { ProjectKnowledgeCenter } from "@/components/projects/ProjectKnowledgeCenter";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ProviderBadge } from "@/components/ui/ProviderBadge";
 import { LocationBadge } from "@/components/ui/LocationBadge";
@@ -64,6 +65,7 @@ import {
 import { cn, formatRelativeTime, formatDateTime } from "@/lib/utils";
 
 type DetailTab =
+  | "knowledge"
   | "overview"
   | "source"
   | "github"
@@ -81,7 +83,7 @@ export default function ProjectDetailPage({
   const { id } = params;
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [activeTab, setActiveTab] = useState<DetailTab>("knowledge");
   const [logLevelFilter, setLogLevelFilter] = useState<"all" | "info" | "warning" | "error">("all");
   const [envDraft, setEnvDraft] = useState<Record<string, string>>({});
   const [showPlanModal, setShowPlanModal] = useState(false);
@@ -468,8 +470,10 @@ export default function ProjectDetailPage({
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <Tabs items={tabItems} value={activeTab} onChange={setActiveTab} />
+      {/* Complete Project Knowledge Center */}
+      {activeTab === "knowledge" && (
+        <ProjectKnowledgeCenter project={project} />
+      )}
 
       {/* ─── TAB 1: OVERVIEW ─── */}
       {activeTab === "overview" && (

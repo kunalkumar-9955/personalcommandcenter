@@ -121,6 +121,25 @@ export interface ProjectStatusHistory {
   reason: string;
 }
 
+export interface ProjectKnowledge {
+  profile: Record<string, any>;
+  manual_fields: string[];
+  verified_sources: string[];
+  last_refreshed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectDocumentationVersion {
+  id: string;
+  version: number;
+  profile: Record<string, any>;
+  manual_fields: string[];
+  change_summary: string;
+  source: string;
+  created_at: string;
+}
+
 // List view (lightweight)
 export interface ProjectListItem {
   id: string;
@@ -200,6 +219,8 @@ export interface ProjectDetail {
   last_verified_at?: string | null;
   deployment_discovery_status?: DeploymentDiscoveryStatus;
   github_discoveries?: GitHubDeploymentDiscovery[];
+  knowledge?: ProjectKnowledge | null;
+  documentation_versions?: ProjectDocumentationVersion[];
 }
 
 // Dashboard statistics

@@ -119,6 +119,23 @@ class SystemSettings(TimeStampedModel):
     )
     notifications_enabled = models.BooleanField(default=True)
     auto_sync_enabled = models.BooleanField(default=True)
+    default_deployment_provider = models.CharField(
+        max_length=20,
+        default="cloudflare",
+        choices=[
+            ("cloudflare", "Cloudflare"),
+            ("vercel", "Vercel"),
+            ("netlify", "Netlify"),
+            ("render", "Render"),
+        ],
+    )
+    deployment_policy = models.CharField(
+        max_length=20,
+        default="free_only",
+        choices=[("free_only", "Free Only"), ("approval_required", "Approval Required")],
+    )
+    auto_paid_upgrade_enabled = models.BooleanField(default=False)
+    auto_paid_resource_creation_enabled = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = "System Settings"

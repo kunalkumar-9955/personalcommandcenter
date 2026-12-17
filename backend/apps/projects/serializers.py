@@ -3,7 +3,15 @@ Serializers for the projects app.
 """
 
 from rest_framework import serializers
-from .models import Project, ProjectLocalSource, ProjectTag, ProjectStatusHistory, ProjectStatus
+from .models import (
+    Project,
+    ProjectLocalSource,
+    ProjectTag,
+    ProjectStatusHistory,
+    ProjectStatus,
+    ProjectKnowledge,
+    ProjectDocumentationVersion,
+)
 
 
 _TECH_ALIAS_MAP = {
@@ -134,6 +142,33 @@ class ProjectStatusHistorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProjectStatusHistory
         fields = ["id", "from_status", "to_status", "changed_at", "reason"]
+
+
+class ProjectKnowledgeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProjectKnowledge
+        fields = [
+            "profile",
+            "manual_fields",
+            "verified_sources",
+            "last_refreshed_at",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class ProjectDocumentationVersionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProjectDocumentationVersion
+        fields = [
+            "id",
+            "version",
+            "profile",
+            "manual_fields",
+            "change_summary",
+            "source",
+            "created_at",
+        ]
 
 
 def _resolve_project_identity_summary(obj) -> dict:
@@ -387,6 +422,8 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
     deployments = serializers.SerializerMethodField()
     # Repository mappings
     repository_mappings = serializers.SerializerMethodField()
+    knowledge = serializers.SerializerMethodField()
+    documentation_versions = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -428,6 +465,8 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
             "sync_error",
             "created_at",
             "updated_at",
+            "knowledge",
+            "documentation_versions",
         ]
 
     def get_github_repositories(self, obj):
@@ -486,6 +525,16 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
             repository__project=obj
         ).select_related("repository", "connected_account", "matched_deployment")
         return GitHubDeploymentDiscoverySerializer(discoveries, many=True).data
+
+    def get_knowledge(self, obj):
+        knowledge = getattr(obj, "knowledge", None)
+        if knowledge is None:
+            return None
+        return ProjectKnowledgeSerializer(knowledge).data
+
+    def get_documentation_versions(self, obj):
+        versions = obj.documentation_versions.all()[:20]
+        return ProjectDocumentationVersionSerializer(versions, many=True).data
 
 
 class ProjectCreateUpdateSerializer(serializers.ModelSerializer):

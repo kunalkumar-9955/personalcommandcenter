@@ -161,6 +161,12 @@ export const api = {
       apiClient.post("/auth/register/", data),
   },
 
+  // System deployment policy
+  systemSettings: {
+    get: () => apiClient.get("/system/settings/"),
+    update: (data: Record<string, unknown>) => apiClient.patch("/system/settings/", data),
+  },
+
   // Projects
   projects: {
     list: (params?: Record<string, unknown>) =>
@@ -191,6 +197,13 @@ export const api = {
       apiClient.post<import("@/types").ProjectDetail>(`/projects/${id}/exclude-automation/`),
     includeAutomation: (id: string) =>
       apiClient.post<import("@/types").ProjectDetail>(`/projects/${id}/include-automation/`),
+    refreshKnowledge: (id: string) =>
+      apiClient.post<import("@/types").ProjectKnowledge>(`/projects/${id}/refresh-knowledge/`),
+    updateDocumentation: (
+      id: string,
+      data: { updates: Record<string, unknown>; change_summary?: string }
+    ) =>
+      apiClient.patch<import("@/types").ProjectKnowledge>(`/projects/${id}/documentation/`, data),
   },
 
   // GitHub
@@ -298,6 +311,8 @@ export const api = {
       apiClient.post("/agent/analyze/", data),
     fixProject: (id: string) => apiClient.post(`/agent/tasks/${id}/fix/`),
     fixAll: () => apiClient.post("/agent/tasks/fix-all/"),
+    getCloudflareCompatibility: () => apiClient.get("/agent/tasks/cloudflare-compatibility/"),
+    deployEligible: () => apiClient.post("/agent/tasks/deploy-eligible/"),
     rollback: (id: string) => apiClient.post(`/agent/tasks/${id}/rollback/`),
     oneClick: (data: { project_id: string; mode: "full_pipeline" | "github_push" | "deploy_only" }) =>
       apiClient.post("/agent/one-click/", data),

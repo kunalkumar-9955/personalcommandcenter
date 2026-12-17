@@ -252,6 +252,57 @@ class Project(TimeStampedModel):
         )
 
 
+class ProjectKnowledge(TimeStampedModel):
+    """Persistent, evidence-based project documentation and manual overrides."""
+
+    project = models.OneToOneField(
+        Project,
+        related_name="knowledge",
+        on_delete=models.CASCADE,
+    )
+    profile = models.JSONField(default=dict, blank=True)
+    manual_fields = models.JSONField(default=list, blank=True)
+    verified_sources = models.JSONField(default=list, blank=True)
+    last_refreshed_at = models.DateTimeField(null=True, blank=True)
+    last_refreshed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    def __str__(self):
+        return f"Knowledge profile: {self.project.friendly_name}"
+
+
+class ProjectDocumentationVersion(TimeStampedModel):
+    """Immutable snapshot of a project documentation profile."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(
+        Project,
+        related_name="documentation_versions",
+        on_delete=models.CASCADE,
+    )
+    version = models.PositiveIntegerField()
+    profile = models.JSONField(default=dict, blank=True)
+    manual_fields = models.JSONField(default=list, blank=True)
+    change_summary = models.CharField(max_length=255, blank=True)
+    source = models.CharField(max_length=32, default="manual")
+    created_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["-version"]
+        unique_together = ("project", "version")
+
+
 class ProjectLocalSource(TimeStampedModel):
     """
     Represents a local directory that belongs to a project.

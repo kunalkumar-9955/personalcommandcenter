@@ -22,6 +22,7 @@ class DeploymentProvider(models.TextChoices):
     VERCEL = "vercel", "Vercel"
     NETLIFY = "netlify", "Netlify"
     RENDER = "render", "Render"
+    CLOUDFLARE = "cloudflare", "Cloudflare"
     OTHER = "other", "Other"
 
 

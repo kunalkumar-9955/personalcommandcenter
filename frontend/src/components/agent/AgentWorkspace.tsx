@@ -46,6 +46,9 @@ import { Input } from "@/components/ui/Input";
 import { Tabs, TabItem } from "@/components/ui/Tabs";
 import { ProviderBadge } from "@/components/ui/ProviderBadge";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import toast from "react-hot-toast";
 
 const STATUS_CFG: Record<
   string,
@@ -591,6 +594,20 @@ export function AgentWorkspace({
   }, [activeFilter, search]);
 
   const { data: allTasks, isLoading: tasksLoading } = useAgentTasks(taskParams);
+  const compatibilityQuery = useQuery({
+    queryKey: ["cloudflare-compatibility"],
+    queryFn: async () => (await api.agent.getCloudflareCompatibility()).data,
+  });
+  const qc = useQueryClient();
+  const deployEligible = useMutation({
+    mutationFn: () => api.agent.deployEligible(),
+    onSuccess: (response) => {
+      const report = response.data?.report || [];
+      toast.success(`Cloudflare deployment report ready: ${report.length} project(s) evaluated`);
+      qc.invalidateQueries({ queryKey: ["cloudflare-compatibility"] });
+      qc.invalidateQueries({ queryKey: ["agent-overview"] });
+    },
+  });
 
   const tasks = useMemo(() => {
     if (!allTasks) return [];
@@ -740,6 +757,80 @@ export function AgentWorkspace({
           );
         })}
       </div>
+
+      <section className="saas-card rounded-xl p-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Cloudflare Free Compatibility</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Default provider: Cloudflare · Free-only policy · Paid upgrades disabled
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={deployEligible.isPending}
+            onClick={() => deployEligible.mutate()}
+          >
+            <Rocket className="w-3.5 h-3.5" />
+            Deploy Eligible Projects
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+          {[
+            ["total", "Analysed"],
+            ["compatible", "Free Compatible"],
+            ["changes", "Requires Changes"],
+            ["not_compatible", "Not Compatible"],
+            ["paid_required", "Paid Required"],
+            ["needs_configuration", "Needs Config"],
+            ["successful", "Deployed"],
+            ["failed", "Failed"],
+          ].map(([key, label]) => (
+            <div key={key} className="rounded-lg border border-border/70 p-3">
+              <div className="text-lg font-semibold text-foreground">
+                {(compatibilityQuery.data?.counts as Record<string, number> | undefined)?.[key] ?? 0}
+              </div>
+              <div className="text-[10px] text-muted-foreground">{label}</div>
+            </div>
+          ))}
+        </div>
+
+        {(compatibilityQuery.data?.projects as Array<Record<string, unknown>> | undefined)?.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border text-left text-muted-foreground">
+                  <th className="py-2 pr-3">Project</th>
+                  <th className="py-2 pr-3">Frontend</th>
+                  <th className="py-2 pr-3">Backend</th>
+                  <th className="py-2 pr-3">Database</th>
+                  <th className="py-2 pr-3">Compatibility</th>
+                  <th className="py-2 pr-3">Blocking Reason / Alternative</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(compatibilityQuery.data.projects as Array<Record<string, unknown>>).map((item) => (
+                  <tr key={String(item.project_id)} className="border-b border-border/60 align-top">
+                    <td className="py-2 pr-3 font-medium text-foreground">{String(item.project_name)}</td>
+                    <td className="py-2 pr-3 text-muted-foreground">{String(item.frontend)}</td>
+                    <td className="py-2 pr-3 text-muted-foreground">{String(item.backend)}</td>
+                    <td className="py-2 pr-3 text-muted-foreground">{String(item.database)}</td>
+                    <td className="py-2 pr-3">{String(item.status)}</td>
+                    <td className="py-2 pr-3 text-muted-foreground">
+                      {String(item.reason)}
+                      {item.alternative_provider ? ` Alternative: ${String(item.alternative_provider)} (${String(item.alternative_tier)})` : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">No eligible project analysis is available yet.</p>
+        )}
+      </section>
 
       <div className="space-y-3">
         <Tabs

@@ -1179,6 +1179,15 @@ class ProjectAnalyzer:
 
     def select_deployment_provider(self, architecture: Dict[str, Any], git_plan: Dict[str, Any]) -> Dict[str, Any]:
         """Match architecture with user's connected accounts, supporting multi-service full-stack applications."""
+        from .cloudflare_policy import classify_cloudflare_free
+        cloudflare_account = ProviderAccount.objects.filter(
+            provider="cloudflare", is_active=True, status="active"
+        ).first()
+        cloudflare_compatibility = classify_cloudflare_free(
+            self.project,
+            architecture,
+            cloudflare_account,
+        )
         existing_deployment = self.project.deployments.filter(is_active=True).first()
         is_multi_service = architecture.get("is_fullstack_separate", False)
         fe_details = architecture.get("frontend_details", {})
@@ -1206,6 +1215,7 @@ class ProjectAnalyzer:
                 },
                 "operations": ["already_deployed"],
                 "potential_cost": "Free / Active Tier",
+                "cloudflare_compatibility": cloudflare_compatibility,
             }
 
         if not architecture.get("is_deployable_web", False):
@@ -1219,6 +1229,7 @@ class ProjectAnalyzer:
                 "operations": ["skip_web_deployment"],
                 "potential_cost": "No cost (code hosting only)",
                 "reason": architecture.get("deployability_reason", "Not a deployable web application."),
+                "cloudflare_compatibility": cloudflare_compatibility,
             }
 
         vercel_acc = _select_preferred_provider_account(DeploymentProvider.VERCEL)
@@ -1295,6 +1306,7 @@ class ProjectAnalyzer:
                 },
                 "operations": operations,
                 "potential_cost": "Free Tier (Render Web Service + Vercel Starter)",
+                "cloudflare_compatibility": cloudflare_compatibility,
             }
 
         # SINGLE-SERVICE PLAN
@@ -1364,6 +1376,7 @@ class ProjectAnalyzer:
             },
             "operations": operations,
             "potential_cost": "Free Tier" if selected_account else "Account Required",
+            "cloudflare_compatibility": cloudflare_compatibility,
         }
 
     # ──────────────────────────────────────────────────────────────────────────

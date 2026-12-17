@@ -7,6 +7,7 @@ import {
   Settings, Github, FolderOpen, Plus, Trash2, CheckCircle, RefreshCw,
   Monitor, Database, Clock, Play, ToggleLeft, ToggleRight, AlertTriangle,
   Users, Eye, EyeOff, ExternalLink,
+  ShieldAlert,
 } from "lucide-react";
 import { api, extractApiError } from "@/lib/api";
 import { ProviderAccount, ProviderSummary, ProviderSyncSummary } from "@/types";
@@ -796,6 +797,70 @@ function ProviderAccountSection({ provider, label }: { provider: string; label: 
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────
+function DeploymentPolicySection() {
+  const qc = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["system-settings"],
+    queryFn: async () => (await api.systemSettings.get()).data,
+  });
+  const update = useMutation({
+    mutationFn: (payload: Record<string, unknown>) => api.systemSettings.update(payload),
+    onSuccess: () => {
+      toast.success("Deployment policy saved");
+      qc.invalidateQueries({ queryKey: ["system-settings"] });
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <ShieldAlert className="w-4 h-4 text-orange-400" />
+          Cloudflare Free-Only Deployment Policy
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="rounded-lg border border-orange-500/20 bg-orange-500/5 p-3 text-xs text-muted-foreground">
+          Cloudflare is the default provider. Automatic paid upgrades and paid resource creation are permanently disabled.
+        </div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div>
+            <dt className="text-xs text-muted-foreground">Default Provider</dt>
+            <dd className="font-medium text-foreground">{data?.default_deployment_provider || "cloudflare"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Deployment Policy</dt>
+            <dd className="font-medium text-foreground">{data?.deployment_policy || "free_only"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Paid Upgrades</dt>
+            <dd className="font-medium text-emerald-400">Disabled</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Paid Resource Creation</dt>
+            <dd className="font-medium text-emerald-400">Disabled</dd>
+          </div>
+        </dl>
+        <Button
+          variant="outline"
+          size="sm"
+          loading={update.isPending}
+          onClick={() =>
+            update.mutate({
+              default_deployment_provider: "cloudflare",
+              deployment_policy: "free_only",
+              auto_paid_upgrade_enabled: false,
+              auto_paid_resource_creation_enabled: false,
+            })
+          }
+        >
+          Restore Cloudflare Free-Only Policy
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   return (
     <div className="space-y-6 max-w-4xl">
@@ -820,6 +885,8 @@ export default function SettingsPage() {
         <GitHubSection />
       </div>
 
+      <DeploymentPolicySection />
+
       {/* Connected Accounts — Deployment Providers */}
       <div id="section-accounts" className="scroll-mt-20">
         <Card>
@@ -837,6 +904,10 @@ export default function SettingsPage() {
               Each account is synced independently. A failed account never affects deployments from other accounts.
               Tokens are encrypted at rest and never returned to the frontend.
             </p>
+            <div id="section-cloudflare" className="scroll-mt-20">
+              <ProviderAccountSection provider="cloudflare" label="Cloudflare" />
+            </div>
+            <div className="border-t border-border" />
             <div id="section-vercel" className="scroll-mt-20">
               <ProviderAccountSection provider="vercel" label="Vercel" />
             </div>

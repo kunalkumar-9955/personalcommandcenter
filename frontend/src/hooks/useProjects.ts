@@ -75,6 +75,42 @@ export function useRestoreProject() {
   });
 }
 
+export function useRefreshProjectKnowledge() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.projects.refreshKnowledge(id),
+    onSuccess: (_, id) => {
+      toast.success("Verified project knowledge refreshed");
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+    },
+    onError: () => toast.error("Failed to refresh project knowledge"),
+  });
+}
+
+export function useUpdateProjectDocumentation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      updates,
+      changeSummary,
+    }: {
+      id: string;
+      updates: Record<string, unknown>;
+      changeSummary?: string;
+    }) =>
+      api.projects.updateDocumentation(id, {
+        updates,
+        change_summary: changeSummary,
+      }),
+    onSuccess: (_, { id }) => {
+      toast.success("Project documentation saved");
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+    },
+    onError: () => toast.error("Failed to save project documentation"),
+  });
+}
+
 export function useUpdateProject() {
   const queryClient = useQueryClient();
   return useMutation({
