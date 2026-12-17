@@ -44,6 +44,13 @@ class ProviderAccount(TimeStampedModel):
         PENDING = "pending", "Pending Verification"
         DISABLED = "disabled", "Disabled"
 
+    class SyncStatus(models.TextChoices):
+        NEVER = "never", "Never Synced"
+        SYNCING = "syncing", "Syncing"
+        SUCCESS = "success", "Synced"
+        PARTIAL = "partial", "Partial"
+        FAILED = "failed", "Sync Failed"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="provider_accounts"
@@ -76,9 +83,18 @@ class ProviderAccount(TimeStampedModel):
         choices=AccountStatus.choices,
         default=AccountStatus.PENDING,
     )
+    sync_status = models.CharField(
+        max_length=20,
+        choices=SyncStatus.choices,
+        default=SyncStatus.NEVER,
+    )
     last_verified_at = models.DateTimeField(null=True, blank=True)
     last_sync_at = models.DateTimeField(null=True, blank=True)
     last_successful_sync_at = models.DateTimeField(null=True, blank=True)
+    last_sync_projects_count = models.IntegerField(default=0)
+    last_sync_deployments_count = models.IntegerField(default=0)
+    last_sync_summary = models.JSONField(default=dict, blank=True)
+    last_sync_error = models.TextField(blank=True)
     last_error = models.TextField(blank=True)
     retry_count = models.IntegerField(default=0)
 
@@ -234,6 +250,14 @@ class Deployment(TimeStampedModel):
         default="frontend",
         help_text="frontend or backend",
     )
+    resource_type = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="Provider resource type: project, web_service, static_site, site, etc.",
+    )
+    team_id = models.CharField(max_length=255, blank=True)
+    team_name = models.CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["-deployed_at"]
@@ -286,3 +310,100 @@ class ProjectDeploymentMapping(TimeStampedModel):
 
     def __str__(self):
         return f"{self.project.friendly_name} -> {self.deployment.provider_project_name} ({self.confidence:.0%})"
+
+
+class DeploymentRecord(TimeStampedModel):
+    """
+    Individual deployment run/release belonging to a provider project/service/site.
+    Stored separately from Deployment (which tracks the provider project/service)
+    and Project (which tracks the unified logical application).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    deployment = models.ForeignKey(
+        Deployment,
+        on_delete=models.CASCADE,
+        related_name="deployment_records",
+    )
+    provider_account = models.ForeignKey(
+        ProviderAccount,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="deployment_records",
+    )
+    provider = models.CharField(
+        max_length=20, choices=DeploymentProvider.choices, db_index=True
+    )
+    external_deployment_id = models.CharField(max_length=255)
+    external_project_id = models.CharField(max_length=255, db_index=True)
+    target = models.CharField(max_length=50, blank=True)
+    status = models.CharField(max_length=30, default="unknown")
+    deployment_url = models.URLField(max_length=512, blank=True)
+    commit_sha = models.CharField(max_length=40, blank=True)
+    commit_message = models.CharField(max_length=512, blank=True)
+    deployed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-deployed_at", "-created_at"]
+        unique_together = [["provider", "external_deployment_id"]]
+        indexes = [
+            models.Index(fields=["provider", "external_project_id"]),
+            models.Index(fields=["provider_account"]),
+        ]
+
+    def __str__(self):
+        return f"{self.provider}:{self.external_deployment_id} ({self.status})"
+
+
+class SourceDiscoveryStatus(TimeStampedModel):
+    """
+    Independent discovery & sync telemetry per source (local, github, or provider account).
+    Keeps Account Health separate from Sync Status and preserves exact discovery counts/errors.
+    """
+
+    class SyncState(models.TextChoices):
+        CONNECTED = "connected", "Connected"
+        HEALTHY = "healthy", "Healthy"
+        SYNCING = "syncing", "Syncing"
+        SYNCED = "synced", "Synced"
+        FAILED = "failed", "Failed"
+        PERMISSION_REQUIRED = "permission_required", "Permission Required"
+        NOT_CONFIGURED = "not_configured", "Not Configured"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source_key = models.CharField(max_length=120, unique=True)
+    source_type = models.CharField(max_length=30, db_index=True)
+    display_name = models.CharField(max_length=255)
+    provider_account = models.ForeignKey(
+        ProviderAccount,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="discovery_statuses",
+    )
+
+    is_connected = models.BooleanField(default=False)
+    is_healthy = models.BooleanField(default=False)
+    sync_state = models.CharField(
+        max_length=30,
+        choices=SyncState.choices,
+        default=SyncState.NOT_CONFIGURED,
+    )
+
+    records_discovered = models.IntegerField(default=0)
+    records_added = models.IntegerField(default=0)
+    records_updated = models.IntegerField(default=0)
+    records_skipped = models.IntegerField(default=0)
+    mapping_conflicts = models.IntegerField(default=0)
+
+    error_message = models.TextField(blank=True)
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    last_successful_sync_at = models.DateTimeField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["source_type", "display_name"]
+
+    def __str__(self):
+        return f"{self.source_key} [{self.sync_state}]"

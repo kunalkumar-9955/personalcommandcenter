@@ -8,37 +8,38 @@ interface LocationBadgeProps {
 
 const LOCATION_CONFIG = {
   desktop: {
-    label: "DESKTOP",
+    label: "Desktop",
     icon: Monitor,
-    color: "text-violet-400",
+    color: "text-violet-600 dark:text-violet-400",
     bg: "bg-violet-500/10",
     border: "border-violet-500/20",
   },
   e_drive: {
-    label: "E DRIVE",
+    label: "E: Drive",
     icon: Database,
-    color: "text-cyan-400",
+    color: "text-cyan-600 dark:text-cyan-400",
     bg: "bg-cyan-500/10",
     border: "border-cyan-500/20",
   },
   other: {
-    label: "LOCAL",
+    label: "Local",
     icon: FolderOpen,
-    color: "text-zinc-400",
-    bg: "bg-zinc-700/20",
-    border: "border-zinc-700/30",
+    color: "text-muted-foreground",
+    bg: "bg-secondary",
+    border: "border-border",
   },
 };
 
 export function LocationBadge({ location, className }: LocationBadgeProps) {
-  const config = LOCATION_CONFIG[location as keyof typeof LOCATION_CONFIG] ?? LOCATION_CONFIG.other;
+  const config =
+    LOCATION_CONFIG[location as keyof typeof LOCATION_CONFIG] ??
+    LOCATION_CONFIG.other;
   const Icon = config.icon;
 
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5",
-        "rounded border tracking-wider",
+        "inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-md border whitespace-nowrap",
         config.color,
         config.bg,
         config.border,

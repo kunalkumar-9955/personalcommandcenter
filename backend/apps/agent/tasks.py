@@ -75,23 +75,21 @@ def analyze_single_project_async(project_id: str, user_id: Optional[int] = None)
 
 def analyze_all_projects_async(user_id: Optional[int] = None):
     """
-    Analyze all accessible projects in background and populate AgentTasks.
+    Run unified multi-source discovery and analyze all non-excluded projects in background.
+    Cancelled/excluded projects remain permanently excluded.
     """
     def _worker():
-        user = User.objects.filter(id=user_id).first() if user_id else None
-        # Exclude permanently cancelled/excluded projects from batch analysis
-        projects = Project.objects.filter(is_archived=False).exclude(agent_tasks__is_excluded=True)
-        total = projects.count()
-        logger.info(f"Agent: beginning batch analysis for {total} projects...")
-
-        for idx, project in enumerate(projects, 1):
-            try:
-                analyzer = ProjectAnalyzer(project, user)
-                analyzer.run_full_analysis()
-            except Exception as e:
-                logger.warning(f"Agent: error analyzing project '{project.friendly_name}': {e}")
-
-        logger.info(f"Agent: completed batch analysis of {total} projects.")
+        try:
+            from apps.sync.tasks import run_global_discovery_and_analysis
+            outcome = run_global_discovery_and_analysis(user_id=user_id, run_agent_analysis=True)
+            logger.info(
+                "Agent: global discovery & analysis finished (%s unique projects, %s analyzed, %s excluded).",
+                outcome.get("metrics", {}).get("total", 0),
+                outcome.get("analyzed_projects", 0),
+                outcome.get("excluded_projects_preserved", 0),
+            )
+        except Exception as e:
+            logger.exception("Agent: global discovery & analysis failed: %s", e)
 
     t = threading.Thread(target=_worker, daemon=True, name="agent-batch-analyzer")
     t.start()

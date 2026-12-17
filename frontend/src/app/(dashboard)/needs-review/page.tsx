@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle, XCircle, AlertCircle, HelpCircle } from "lucide-react";
+import { CheckCircle, XCircle, HelpCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import { ProjectRepositoryMapping } from "@/types";
 import { Button } from "@/components/ui/Button";
@@ -16,10 +16,13 @@ function MappingCard({ mapping }: { mapping: ProjectRepositoryMapping }) {
     mutationFn: () => api.github.confirmMapping(mapping.id),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: ["needs-review-mappings"] });
-      const previousMappings = queryClient.getQueryData<ProjectRepositoryMapping[]>(["needs-review-mappings"]);
-      queryClient.setQueryData<ProjectRepositoryMapping[]>(["needs-review-mappings"], (old) => {
-        return old ? old.filter((m) => m.id !== mapping.id) : [];
-      });
+      const previousMappings = queryClient.getQueryData<ProjectRepositoryMapping[]>([
+        "needs-review-mappings",
+      ]);
+      queryClient.setQueryData<ProjectRepositoryMapping[]>(
+        ["needs-review-mappings"],
+        (old) => (old ? old.filter((m) => m.id !== mapping.id) : [])
+      );
       return { previousMappings };
     },
     onError: (_err, _vars, context) => {
@@ -42,10 +45,13 @@ function MappingCard({ mapping }: { mapping: ProjectRepositoryMapping }) {
     mutationFn: () => api.github.rejectMapping(mapping.id),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: ["needs-review-mappings"] });
-      const previousMappings = queryClient.getQueryData<ProjectRepositoryMapping[]>(["needs-review-mappings"]);
-      queryClient.setQueryData<ProjectRepositoryMapping[]>(["needs-review-mappings"], (old) => {
-        return old ? old.filter((m) => m.id !== mapping.id) : [];
-      });
+      const previousMappings = queryClient.getQueryData<ProjectRepositoryMapping[]>([
+        "needs-review-mappings",
+      ]);
+      queryClient.setQueryData<ProjectRepositoryMapping[]>(
+        ["needs-review-mappings"],
+        (old) => (old ? old.filter((m) => m.id !== mapping.id) : [])
+      );
       return { previousMappings };
     },
     onError: (_err, _vars, context) => {
@@ -67,57 +73,56 @@ function MappingCard({ mapping }: { mapping: ProjectRepositoryMapping }) {
   const confidencePct = Math.round(mapping.confidence * 100);
   const confidenceColor =
     confidencePct >= 70
-      ? "text-emerald-400"
+      ? "text-emerald-600 dark:text-emerald-400"
       : confidencePct >= 40
-      ? "text-amber-400"
-      : "text-red-400";
+      ? "text-amber-600 dark:text-amber-400"
+      : "text-red-600 dark:text-red-400";
 
   const projectName =
-    (typeof mapping.project === "object" && mapping.project && "friendly_name" in mapping.project
+    (typeof mapping.project === "object" &&
+    mapping.project &&
+    "friendly_name" in mapping.project
       ? (mapping.project as { friendly_name: string }).friendly_name
       : null) ||
     (mapping as unknown as { project_name?: string }).project_name ||
     "Unknown Project";
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
-      <div className="flex items-start justify-between">
+    <div className="saas-card rounded-xl p-5 space-y-4">
+      <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-zinc-100">{projectName}</h3>
-          <p className="text-xs text-zinc-500 mt-0.5">Local Project</p>
+          <h3 className="font-semibold text-foreground">{projectName}</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">Local Project</p>
         </div>
-        <span
-          className={cn(
-            "text-sm font-semibold",
-            confidenceColor
-          )}
-        >
+        <span className={cn("text-sm font-semibold tabular-nums", confidenceColor)}>
           {confidencePct}% match
         </span>
       </div>
 
-      <div className="bg-zinc-800 rounded-lg p-3 space-y-2">
-        <p className="text-xs text-zinc-500 font-medium">POSSIBLE GITHUB REPOSITORY</p>
-        <p className="text-sm font-mono text-zinc-200">
-          {mapping.repository.full_name}
+      <div className="bg-secondary/50 border border-border rounded-lg p-3 space-y-1">
+        <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">
+          Possible GitHub Repository
         </p>
+        <p className="text-sm font-mono text-foreground">{mapping.repository.full_name}</p>
         <a
           href={mapping.repository.html_url}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-xs text-indigo-400 hover:text-indigo-300"
+          className="text-xs text-primary hover:underline block truncate"
         >
           {mapping.repository.html_url}
         </a>
       </div>
 
-      <div className="text-xs text-zinc-500 bg-zinc-800/50 rounded-lg p-3">
-        <p className="font-medium text-zinc-400 mb-1">Match reason:</p>
+      <div className="text-xs text-muted-foreground bg-secondary/35 border border-border/70 rounded-lg p-3 space-y-1">
+        <p className="font-medium text-foreground">Match reason:</p>
         <p>{mapping.match_reason}</p>
-        <p className="mt-1 text-zinc-600">Method: {mapping.match_method.replace(/_/g, " ")}</p>
+        <p className="text-[11px] text-muted-foreground">
+          Method: {mapping.match_method.replace(/_/g, " ")}
+        </p>
       </div>
 
-      <div className="flex items-center gap-2 pt-2 border-t border-zinc-800">
+      <div className="flex items-center gap-2 pt-2 border-t border-border">
         <Button
           variant="default"
           size="sm"
@@ -125,7 +130,7 @@ function MappingCard({ mapping }: { mapping: ProjectRepositoryMapping }) {
           loading={confirmMutation.isPending}
           className="flex-1"
         >
-          <CheckCircle className="w-4 h-4" />
+          <CheckCircle className="w-3.5 h-3.5" />
           Confirm Match
         </Button>
         <Button
@@ -133,9 +138,9 @@ function MappingCard({ mapping }: { mapping: ProjectRepositoryMapping }) {
           size="sm"
           onClick={() => rejectMutation.mutate()}
           loading={rejectMutation.isPending}
-          className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+          className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
         >
-          <XCircle className="w-4 h-4" />
+          <XCircle className="w-3.5 h-3.5" />
           Reject
         </Button>
       </div>
@@ -159,25 +164,27 @@ export default function NeedsReviewPage() {
     <div className="space-y-6">
       <div>
         <div className="flex items-center gap-2 mb-1">
-          <HelpCircle className="w-5 h-5 text-red-400" />
-          <h2 className="text-xl font-bold text-zinc-100">Needs Review</h2>
+          <HelpCircle className="w-5 h-5 text-red-500" />
+          <h1 className="text-xl sm:text-2xl font-semibold text-foreground tracking-tight">
+            Needs Review
+          </h1>
         </div>
-        <p className="text-sm text-zinc-500">
-          The system found possible matches but cannot confidently confirm them. Review each one.
+        <p className="text-xs sm:text-sm text-muted-foreground">
+          Ambiguous repository mappings that require manual confirmation before merging records.
         </p>
       </div>
 
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-xl h-64 animate-pulse" />
+            <div key={i} className="saas-card rounded-xl h-64 animate-pulse" />
           ))}
         </div>
       ) : !mappings?.length ? (
         <EmptyState
           icon={CheckCircle}
           title="All clear!"
-          description="No projects need review. All projects have been confidently matched or classified."
+          description="No projects need manual review. All discovered matches have been resolved."
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

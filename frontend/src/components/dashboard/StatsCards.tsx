@@ -1,64 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { Rocket, Github, HardDrive, AlertCircle, Layers, Monitor, Database } from "lucide-react";
+import {
+  Layers,
+  Rocket,
+  Clock,
+  AlertCircle,
+  GitBranch,
+  HardDrive,
+  Github,
+  Cloud,
+  Server,
+  Globe,
+  Ban,
+  ArrowUpRight,
+} from "lucide-react";
 import { DashboardStats } from "@/types";
 import { cn } from "@/lib/utils";
 
-interface StatCardProps {
-  title: string;
+interface PrimaryKpi {
+  label: string;
   value: number;
-  icon: React.ReactNode;
-  color: string;
-  bgColor: string;
-  href?: string;
-  description?: string;
-  size?: "normal" | "compact";
-}
-
-function StatCard({ title, value, icon, color, bgColor, href, description, size = "normal" }: StatCardProps) {
-  const content = (
-    <div
-      className={cn(
-        "bg-zinc-900 border border-zinc-800 rounded-xl",
-        "hover:border-zinc-700 transition-colors",
-        href && value > 0 && "cursor-pointer",
-        size === "compact" ? "p-4" : "p-6"
-      )}
-    >
-      <div className={cn("flex items-start justify-between", size === "compact" ? "mb-3" : "mb-4")}>
-        <div
-          className={cn(
-            "rounded-lg flex items-center justify-center",
-            bgColor,
-            size === "compact" ? "w-8 h-8" : "w-10 h-10"
-          )}
-        >
-          <div className={color}>{icon}</div>
-        </div>
-        {value > 0 && href && (
-          <span className="text-xs text-zinc-600 hover:text-zinc-400">View →</span>
-        )}
-      </div>
-      <div>
-        <div className={cn(
-          "font-bold text-zinc-100 tabular-nums",
-          size === "compact" ? "text-2xl" : "text-3xl"
-        )}>
-          {value}
-        </div>
-        <div className={cn("text-zinc-500 mt-1", size === "compact" ? "text-xs" : "text-sm")}>{title}</div>
-        {description && (
-          <div className="text-xs text-zinc-600 mt-0.5">{description}</div>
-        )}
-      </div>
-    </div>
-  );
-
-  if (href && value > 0) {
-    return <Link href={href}>{content}</Link>;
-  }
-  return content;
+  sublabel: string;
+  href: string;
+  icon: React.ElementType;
+  accentClass: string;
+  iconBgClass: string;
 }
 
 interface StatsCardsProps {
@@ -66,79 +33,173 @@ interface StatsCardsProps {
 }
 
 export function StatsCards({ stats }: StatsCardsProps) {
+  const fullyDeployed = stats.fully_deployed_projects ?? stats.github_deployed ?? 0;
+  const partiallyDeployed = stats.partially_deployed_projects ?? stats.partially_deployed ?? 0;
+  const notDeployed =
+    stats.not_deployed_projects ?? (stats.local_only ?? 0) + (stats.github_only ?? 0);
+  const needsReviewTotal = stats.needs_review ?? 0;
+  const classificationReview = stats.needs_classification_review ?? 0;
+
+  const primaryKpis: PrimaryKpi[] = [
+    {
+      label: "Total Unique Projects",
+      value: stats.total ?? 0,
+      sublabel: `${stats.technical_projects ?? 0} technical · ${stats.non_technical_projects ?? 0} non-tech · ${stats.college_assignments ?? 0} assignments`,
+      href: "/projects",
+      icon: Layers,
+      accentClass: "text-primary",
+      iconBgClass: "bg-primary/10 text-primary",
+    },
+    {
+      label: "Fully Deployed",
+      value: fullyDeployed,
+      sublabel:
+        partiallyDeployed > 0
+          ? `+${partiallyDeployed} partially deployed`
+          : "Verified live endpoints",
+      href: "/deployed",
+      icon: Rocket,
+      accentClass: "text-emerald-600 dark:text-emerald-400",
+      iconBgClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: "Not Deployed",
+      value: notDeployed,
+      sublabel: `${stats.github_only ?? 0} GitHub only · ${stats.local_only ?? 0} local only`,
+      href: "/not-deployed",
+      icon: Clock,
+      accentClass: "text-amber-600 dark:text-amber-400",
+      iconBgClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    },
+    {
+      label: "Needs Review",
+      value: needsReviewTotal,
+      sublabel:
+        classificationReview > 0
+          ? `${classificationReview} need classification review`
+          : "Ambiguous repo/account matches",
+      href: "/needs-review",
+      icon: AlertCircle,
+      accentClass:
+        needsReviewTotal > 0
+          ? "text-red-600 dark:text-red-400"
+          : "text-muted-foreground",
+      iconBgClass:
+        needsReviewTotal > 0
+          ? "bg-red-500/10 text-red-600 dark:text-red-400"
+          : "bg-secondary text-muted-foreground",
+    },
+  ];
+
+  const secondaryMetrics = [
+    {
+      label: "Partially Deployed",
+      value: partiallyDeployed,
+      sub: "Partial stack live",
+      icon: GitBranch,
+      href: "/deployed",
+    },
+    {
+      label: "Local Projects",
+      value: stats.local_projects ?? stats.local_only ?? 0,
+      sub: `${stats.desktop_projects ?? 0} Desktop · ${stats.e_drive_projects ?? 0} E:`,
+      icon: HardDrive,
+      href: "/local-only",
+    },
+    {
+      label: "GitHub Repositories",
+      value: stats.github_repositories ?? 0,
+      sub:
+        (stats.github_archived_repositories ?? 0) > 0
+          ? `${stats.github_archived_repositories} archived repos`
+          : "Accessible repos",
+      icon: Github,
+      href: "/github-repos",
+    },
+    {
+      label: "Vercel Projects",
+      value: stats.vercel_projects ?? 0,
+      sub: `${stats.vercel_deployment_records ?? stats.vercel_deployments ?? 0} deployments`,
+      icon: Cloud,
+      href: "/settings?section=vercel",
+    },
+    {
+      label: "Render Services",
+      value: stats.render_services ?? 0,
+      sub: `${stats.render_deployment_records ?? stats.render_deployments ?? 0} deployments`,
+      icon: Server,
+      href: "/settings?section=render",
+    },
+    {
+      label: "Netlify Sites",
+      value: stats.netlify_sites ?? 0,
+      sub: `${stats.netlify_deployment_records ?? stats.netlify_deployments ?? 0} deployments`,
+      icon: Globe,
+      href: "/settings?section=netlify",
+    },
+    {
+      label: "Excluded Automation",
+      value: stats.cancelled_excluded ?? 0,
+      sub: "Kept visible, AI skipped",
+      icon: Ban,
+      href: "/agent?tab=cancelled",
+    },
+  ];
+
   return (
-    <div className="space-y-4">
-      {/* Primary stats row */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-        <StatCard
-          title="Total Projects"
-          value={stats.total}
-          icon={<Layers className="w-5 h-5" />}
-          color="text-indigo-400"
-          bgColor="bg-indigo-500/10"
-          href="/"
-        />
-        <StatCard
-          title="Deployed"
-          value={stats.github_deployed}
-          icon={<Rocket className="w-5 h-5" />}
-          color="text-emerald-400"
-          bgColor="bg-emerald-500/10"
-          href="/deployed"
-          description="Live frontend deployment"
-        />
-        <StatCard
-          title="GitHub Only"
-          value={stats.github_only}
-          icon={<Github className="w-5 h-5" />}
-          color="text-blue-400"
-          bgColor="bg-blue-500/10"
-          href="/github-only"
-          description="Not yet deployed"
-        />
-        <StatCard
-          title="Local Only"
-          value={stats.local_only}
-          icon={<HardDrive className="w-5 h-5" />}
-          color="text-amber-400"
-          bgColor="bg-amber-500/10"
-          href="/local-only"
-          description="Never pushed to GitHub"
-        />
-        <StatCard
-          title="Needs Review"
-          value={stats.needs_review}
-          icon={<AlertCircle className="w-5 h-5" />}
-          color="text-red-400"
-          bgColor="bg-red-500/10"
-          href="/needs-review"
-          description="Cannot auto-determine"
-        />
+    <div className="space-y-3">
+      {/* Primary 4 KPI cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {primaryKpis.map((kpi) => {
+          const Icon = kpi.icon;
+          return (
+            <Link
+              key={kpi.label}
+              href={kpi.href}
+              className="saas-card-interactive rounded-xl p-5 flex flex-col justify-between gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {kpi.label}
+                </span>
+                <div className={cn("w-7 h-7 rounded-lg flex items-center justify-center", kpi.iconBgClass)}>
+                  <Icon className="w-3.5 h-3.5" />
+                </div>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-3xl font-semibold tracking-tight text-foreground tabular-nums">
+                  {kpi.value}
+                </span>
+                <ArrowUpRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+              </div>
+              <p className="text-[11px] text-muted-foreground truncate">{kpi.sublabel}</p>
+            </Link>
+          );
+        })}
       </div>
 
-      {/* Location breakdown row */}
-      {(stats.desktop_projects > 0 || stats.e_drive_projects > 0) && (
-        <div className="grid grid-cols-2 gap-4">
-          <StatCard
-            title="Desktop Projects"
-            value={stats.desktop_projects}
-            icon={<Monitor className="w-4 h-4" />}
-            color="text-violet-400"
-            bgColor="bg-violet-500/10"
-            description={`C:\\Users\\...\\Desktop`}
-            size="compact"
-          />
-          <StatCard
-            title="E Drive Projects"
-            value={stats.e_drive_projects}
-            icon={<Database className="w-4 h-4" />}
-            color="text-cyan-400"
-            bgColor="bg-cyan-500/10"
-            description="E:\\"
-            size="compact"
-          />
-        </div>
-      )}
+      {/* Compact Secondary Metrics Strip (repo/service/deployment counts strictly separated) */}
+      <div className="saas-card rounded-xl p-2 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 divide-y sm:divide-y-0 sm:divide-x divide-border/60">
+        {secondaryMetrics.map((m) => {
+          const Icon = m.icon;
+          return (
+            <Link
+              key={m.label}
+              href={m.href}
+              className="px-3 py-2 flex flex-col gap-0.5 hover:bg-accent/50 rounded-lg transition-colors min-w-0"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Icon className="w-3 h-3 flex-shrink-0" />
+                <span className="truncate">{m.label}</span>
+              </div>
+              <div className="text-base font-semibold text-foreground tabular-nums">
+                {m.value}
+              </div>
+              <div className="text-[10px] text-muted-foreground/85 truncate">{m.sub}</div>
+            </Link>
+          );
+        })}
+      </div>
     </div>
   );
 }

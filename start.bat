@@ -16,6 +16,7 @@ cd /d "%PROJECT_ROOT%"
 :: ============================================================
 if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%APPDATA%\npm;%PATH%"
 if exist "C:\Program Files\PostgreSQL\18\bin" set "PATH=C:\Program Files\PostgreSQL\18\bin;%PATH%"
+if exist "%LOCALAPPDATA%\Programs\PostgreSQL\18\bin" set "PATH=%LOCALAPPDATA%\Programs\PostgreSQL\18\bin;%PATH%"
 if exist "C:\Program Files\PostgreSQL\17\bin" set "PATH=C:\Program Files\PostgreSQL\17\bin;%PATH%"
 if exist "C:\Program Files\PostgreSQL\16\bin" set "PATH=C:\Program Files\PostgreSQL\16\bin;%PATH%"
 if exist "C:\Program Files\Redis" set "PATH=C:\Program Files\Redis;%PATH%"

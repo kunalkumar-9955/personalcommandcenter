@@ -16,7 +16,7 @@ const fs = require('fs');
 const http = require('http');
 const net = require('net');
 const readline = require('readline');
-const { spawn, exec, execSync } = require('child_process');
+const { spawn, exec, execSync, spawnSync } = require('child_process');
 
 // 1. Resolve Project Paths
 const projectRoot = path.resolve(__dirname, '..');
@@ -45,6 +45,7 @@ const pathEntries = [];
 // PostgreSQL bin (for libpq.dll / psycopg)
 const pgCandidates = [
   'C:\\Program Files\\PostgreSQL\\18\\bin',
+  path.join(process.env.LOCALAPPDATA || '', 'Programs', 'PostgreSQL', '18', 'bin'),
   'C:\\Program Files\\PostgreSQL\\17\\bin',
   'C:\\Program Files\\PostgreSQL\\16\\bin',
 ];
@@ -124,6 +125,26 @@ function checkTcpPort(host, port, timeoutMs = 800) {
   });
 }
 
+// Helper: Find local user-space PostgreSQL cluster
+function findLocalPostgresCluster() {
+  const roots = [
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'PostgreSQL', '18'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'PostgreSQL', '17'),
+  ];
+  for (const root of roots) {
+    const pgCtl = path.join(root, 'bin', 'pg_ctl.exe');
+    const dataDir = path.join(root, 'data');
+    if (fs.existsSync(pgCtl) && fs.existsSync(path.join(dataDir, 'PG_VERSION'))) {
+      return {
+        pgCtl,
+        dataDir,
+        logFile: path.join(root, 'postgres.log'),
+      };
+    }
+  }
+  return null;
+}
+
 // Helper: Find local Redis executable
 function findLocalRedisExecutable() {
   const candidates = [
@@ -157,6 +178,7 @@ function checkHttp(url) {
 let backendChild = null;
 let frontendChild = null;
 let redisChild = null;
+let startedLocalPostgres = null;
 let isShuttingDown = false;
 let browserOpened = false;
 
@@ -190,6 +212,18 @@ function shutdown(exitCode = 0) {
     console.log(dim(`  Terminating Redis (PID: ${redisChild.pid})...`));
     killProcessTree(redisChild.pid);
   }
+  if (startedLocalPostgres) {
+    console.log(dim('  Stopping local PostgreSQL...'));
+    try {
+      spawnSync(startedLocalPostgres.pgCtl, ['-D', startedLocalPostgres.dataDir, 'stop', '-m', 'fast'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } catch {
+      // Ignore
+    }
+    startedLocalPostgres = null;
+  }
 
   console.log(green('  Both servers stopped cleanly. Console closed.'));
   process.exit(exitCode);
@@ -202,19 +236,60 @@ process.on('exit', () => {
   if (backendChild && backendChild.pid) killProcessTree(backendChild.pid);
   if (frontendChild && frontendChild.pid) killProcessTree(frontendChild.pid);
   if (redisChild && redisChild.pid) killProcessTree(redisChild.pid);
+  if (startedLocalPostgres) {
+    try {
+      spawnSync(startedLocalPostgres.pgCtl, ['-D', startedLocalPostgres.dataDir, 'stop', '-m', 'fast'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } catch {
+      // Ignore
+    }
+    startedLocalPostgres = null;
+  }
 });
 
 async function main() {
-  // 5. Discover Redis Configuration & Connectivity
+  // 5. Discover PostgreSQL & Redis Configuration & Connectivity
   let configuredRedisUrl = process.env.REDIS_URL || '';
+  let dbHost = process.env.DB_HOST || '127.0.0.1';
+  let dbPort = parseInt(process.env.DB_PORT || '5432', 10) || 5432;
   const envPath = path.join(backendDir, '.env');
-  if (!configuredRedisUrl && fs.existsSync(envPath)) {
+  if (fs.existsSync(envPath)) {
     try {
       const envText = fs.readFileSync(envPath, 'utf8');
-      const match = envText.match(/^REDIS_URL\s*=\s*(.+)$/m);
-      if (match) configuredRedisUrl = match[1].trim();
+      if (!configuredRedisUrl) {
+        const match = envText.match(/^REDIS_URL\s*=\s*(.+)$/m);
+        if (match) configuredRedisUrl = match[1].trim();
+      }
+      const dbHostMatch = envText.match(/^DB_HOST\s*=\s*(.+)$/m);
+      if (dbHostMatch) {
+        const parsedHost = dbHostMatch[1].trim();
+        dbHost = parsedHost === 'localhost' ? '127.0.0.1' : parsedHost;
+      }
+      const dbPortMatch = envText.match(/^DB_PORT\s*=\s*(.+)$/m);
+      if (dbPortMatch) {
+        dbPort = parseInt(dbPortMatch[1].trim(), 10) || 5432;
+      }
     } catch {
       // Ignore
+    }
+  }
+
+  let pgOnline = await checkTcpPort(dbHost, dbPort, 500);
+  const localPg = findLocalPostgresCluster();
+  if (!pgOnline && localPg) {
+    try {
+      spawnSync(localPg.pgCtl, ['-D', localPg.dataDir, '-l', localPg.logFile, 'start'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      pgOnline = await checkTcpPort(dbHost, dbPort, 1500);
+      if (pgOnline) {
+        startedLocalPostgres = localPg;
+      }
+    } catch {
+      // Continue and let backend report connection status
     }
   }
 
@@ -266,6 +341,7 @@ async function main() {
   console.log(`  Python Runtime : ${dim(pythonExe)}`);
   console.log(`  Node.js Binary : ${dim(process.execPath)}`);
   console.log(`  npm Executable : ${dim(npmExe)}`);
+  console.log(`  PostgreSQL DB  : ${pgOnline ? green(`READY (port ${dbPort} connected)`) : yellow(`OFFLINE (port ${dbPort} unreachable)`)}`);
   if (redisStatus === 'READY') {
     console.log(`  Redis Service  : ${green(`READY (port ${redisPort} connected)`)}`);
   } else if (redisStatus === 'DEGRADED') {

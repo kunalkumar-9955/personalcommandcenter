@@ -1,52 +1,113 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, Github, Globe, HardDrive, RefreshCw,
-  ExternalLink, Clock, GitBranch, Archive, RotateCcw,
-  Compass, CheckCircle2, XCircle, AlertCircle,
-  Rocket, Sparkles, UploadCloud, Terminal, ShieldAlert, Loader2, SlidersHorizontal
+  ArrowLeft,
+  Github,
+  Globe,
+  HardDrive,
+  RefreshCw,
+  ExternalLink,
+  Clock,
+  GitBranch,
+  Archive,
+  RotateCcw,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  Rocket,
+  Sparkles,
+  UploadCloud,
+  Terminal,
+  ShieldAlert,
+  Loader2,
+  KeyRound,
+  Save,
+  Code2,
+  Activity,
+  FileText,
+  SlidersHorizontal,
 } from "lucide-react";
-import { useProject, useSyncProject, useArchiveProject, useRestoreProject } from "@/hooks/useProjects";
+import {
+  useProject,
+  useSyncProject,
+  useArchiveProject,
+  useRestoreProject,
+  useReviewDiscovery,
+} from "@/hooks/useProjects";
 import {
   useProjectAgentTask,
   useOneClickAgent,
   useApproveAgentTask,
   useRejectAgentTask,
   useRetryAgentTask,
+  useAnalyzeProject,
+  useSetEnvVars,
 } from "@/hooks/useAgent";
+import { useSyncEvents } from "@/hooks/useSyncStatus";
 import { PlanReviewModal } from "@/components/agent/PlanReviewModal";
 import { ExecutionLogsModal } from "@/components/agent/ExecutionLogsModal";
+import { ProjectDetailGovernanceSection } from "@/components/projects/ProjectDetailGovernanceSection";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ProviderBadge } from "@/components/ui/ProviderBadge";
 import { LocationBadge } from "@/components/ui/LocationBadge";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { formatRelativeTime } from "@/lib/utils";
+import { Tabs, TabItem } from "@/components/ui/Tabs";
+import {
+  CLASSIFICATION_CONFIG,
+  DISCOVERY_STATUS_CONFIG,
+  EnvVarItem,
+} from "@/types";
+import { cn, formatRelativeTime, formatDateTime } from "@/lib/utils";
 
-interface ProjectDetailPageProps {
+type DetailTab =
+  | "overview"
+  | "source"
+  | "github"
+  | "deployments"
+  | "env_vars"
+  | "ai_analysis"
+  | "activity"
+  | "logs";
+
+export default function ProjectDetailPage({
+  params,
+}: {
   params: { id: string };
-}
-
-export default function ProjectDetailPage({ params }: ProjectDetailPageProps) {
+}) {
   const { id } = params;
   const router = useRouter();
+
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [logLevelFilter, setLogLevelFilter] = useState<"all" | "info" | "warning" | "error">("all");
+  const [envDraft, setEnvDraft] = useState<Record<string, string>>({});
+  const [showPlanModal, setShowPlanModal] = useState(false);
+  const [showLogsModal, setShowLogsModal] = useState(false);
+  const [activeMode, setActiveMode] = useState<"github_push" | "deploy_only" | "full_pipeline" | null>(null);
 
   const { data: project, isLoading, error, refetch: refetchProject } = useProject(id);
   const syncProject = useSyncProject(id);
   const archiveProject = useArchiveProject();
   const restoreProject = useRestoreProject();
+  const reviewDiscovery = useReviewDiscovery();
 
   const { data: agentTask } = useProjectAgentTask(id);
+  const { data: allSyncEvents } = useSyncEvents(100);
   const oneClick = useOneClickAgent();
+  const analyzeSingle = useAnalyzeProject();
   const approveTask = useApproveAgentTask();
   const rejectTask = useRejectAgentTask();
   const retryTask = useRetryAgentTask();
+  const setEnvVarsMutation = useSetEnvVars();
 
-  const [showPlanModal, setShowPlanModal] = useState(false);
-  const [showLogsModal, setShowLogsModal] = useState(false);
-  const [activeMode, setActiveMode] = useState<"github_push" | "deploy_only" | "full_pipeline" | null>(null);
+  useEffect(() => {
+    if (agentTask?.deployment_plan?.custom_env_vars) {
+      setEnvDraft(agentTask.deployment_plan.custom_env_vars);
+    }
+  }, [agentTask?.deployment_plan?.custom_env_vars]);
 
   useEffect(() => {
     if (agentTask?.status === "completed") {
@@ -54,15 +115,24 @@ export default function ProjectDetailPage({ params }: ProjectDetailPageProps) {
     }
   }, [agentTask?.status, refetchProject]);
 
+  const projectEvents = useMemo(() => {
+    if (!allSyncEvents) return [];
+    return allSyncEvents.filter(
+      (ev) =>
+        ev.project_id === id ||
+        (project?.friendly_name &&
+          ev.project_name?.toLowerCase() === project.friendly_name.toLowerCase())
+    );
+  }, [allSyncEvents, id, project?.friendly_name]);
+
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-4xl p-6">
-        <Skeleton className="h-8 w-64" />
+      <div className="space-y-6">
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-12 w-full rounded-xl" />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Skeleton className="h-48 w-full rounded-xl" />
-          <Skeleton className="h-48 w-full rounded-xl" />
-          <Skeleton className="h-48 w-full rounded-xl" />
-          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-52 rounded-xl" />
+          <Skeleton className="h-52 rounded-xl" />
         </div>
       </div>
     );
@@ -70,28 +140,34 @@ export default function ProjectDetailPage({ params }: ProjectDetailPageProps) {
 
   if (error || !project) {
     return (
-      <div className="max-w-2xl mx-auto text-center py-20 px-4 space-y-4">
-        <div className="inline-flex p-3 rounded-full bg-zinc-800/80 text-zinc-400 mb-2">
-          <HardDrive className="w-8 h-8" />
+      <div className="saas-card rounded-xl max-w-xl mx-auto text-center py-16 px-6 space-y-4">
+        <div className="inline-flex p-3 rounded-xl bg-secondary text-muted-foreground">
+          <HardDrive className="w-7 h-7" />
         </div>
-        <h2 className="text-xl font-bold text-zinc-100">Project Not Found</h2>
-        <p className="text-zinc-500 text-sm max-w-md mx-auto">
-          The requested project record could not be found or may have been removed.
+        <h2 className="text-lg font-semibold text-foreground">Project Not Found</h2>
+        <p className="text-sm text-muted-foreground">
+          The requested project record could not be located or may have been removed.
         </p>
-        <p className="text-xs font-mono text-zinc-600">ID: {id}</p>
-        <div className="pt-2">
-          <Button variant="outline" size="sm" onClick={() => router.push("/")} className="gap-2">
-            <ArrowLeft className="w-4 h-4" /> Back to Dashboard
-          </Button>
-        </div>
+        <p className="text-xs font-mono text-muted-foreground">ID: {id}</p>
+        <Button variant="outline" size="sm" onClick={() => router.push("/")}>
+          <ArrowLeft className="w-4 h-4" />
+          Back to Dashboard
+        </Button>
       </div>
     );
   }
 
   const primaryRepo = project.github_repositories?.[0];
-  const primaryDeploy = project.deployments?.find(d => d.is_primary) ?? project.deployments?.[0];
+  const primaryDeploy =
+    project.deployments?.find((d) => d.is_primary) ?? project.deployments?.[0];
   const primarySource = project.local_sources?.[0];
-  const locSource = (primarySource as unknown as { location_source?: string })?.location_source ?? "other";
+  const locSource =
+    (primarySource as unknown as { location_source?: string })?.location_source ??
+    "other";
+  const clsCfg = project.technical_classification
+    ? CLASSIFICATION_CONFIG[project.technical_classification]
+    : undefined;
+
   const isAgentBusy =
     oneClick.isPending ||
     agentTask?.status === "executing" ||
@@ -103,351 +179,949 @@ export default function ProjectDetailPage({ params }: ProjectDetailPageProps) {
     oneClick.mutate(
       { project_id: id, mode },
       {
-        onSettled: () => setActiveMode(null),
+        onSuccess: () => setActiveMode(null),
+        onError: () => setActiveMode(null),
       }
     );
   };
 
-  const checklistItems = agentTask?.checklist ? Object.values(agentTask.checklist).filter(Boolean) : [];
-  const passedChecks = checklistItems.filter((i: any) => i?.status === "passed").length;
-  const notReqChecks = checklistItems.filter((i: any) => i?.status === "not_required").length;
+  const envInventory: EnvVarItem[] =
+    agentTask?.project_architecture?.env_inventory ?? [];
+  const executionLogs = agentTask?.execution_logs ?? [];
+  const filteredLogs =
+    logLevelFilter === "all"
+      ? executionLogs
+      : executionLogs.filter((l) => l.level === logLevelFilter);
+
+  const checklistEntries = agentTask?.checklist
+    ? Object.entries(agentTask.checklist).filter(([, item]) => Boolean(item))
+    : [];
+
+  const tabItems: TabItem<DetailTab>[] = [
+    { id: "overview", label: "Overview", icon: <FileText className="w-3.5 h-3.5" /> },
+    {
+      id: "source",
+      label: "Source Code",
+      count: project.local_sources?.length ?? 0,
+      icon: <Code2 className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "github",
+      label: "GitHub",
+      count: project.github_repositories?.length ?? 0,
+      icon: <Github className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "deployments",
+      label: "Deployments",
+      count: project.deployments?.length ?? 0,
+      icon: <Rocket className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "env_vars",
+      label: "Environment Variables",
+      count: envInventory.length,
+      icon: <KeyRound className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "ai_analysis",
+      label: "AI Analysis",
+      icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "activity",
+      label: "Activity",
+      count: (project.status_history?.length ?? 0) + projectEvents.length,
+      icon: <Activity className="w-3.5 h-3.5" />,
+    },
+    {
+      id: "logs",
+      label: "Logs",
+      count: executionLogs.length,
+      icon: <Terminal className="w-3.5 h-3.5" />,
+    },
+  ];
+
+  const liveUrl =
+    primaryDeploy?.production_url ||
+    project.deployment_url ||
+    agentTask?.result_details?.frontend_live_url ||
+    agentTask?.live_url;
 
   return (
-    <div className="space-y-6 max-w-4xl p-2 sm:p-6">
-      {/* Top Header */}
-      <div>
-        <Button variant="ghost" size="sm" onClick={() => router.back()} className="mb-4 text-zinc-500 hover:text-zinc-200 gap-1.5 -ml-2">
-          <ArrowLeft className="w-4 h-4" /> Back to Projects
-        </Button>
-        <div className="flex items-start justify-between gap-4 flex-wrap sm:flex-nowrap">
-          <div>
+    <div className="space-y-6">
+      {/* Breadcrumb & Header */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Link href="/projects" className="hover:text-foreground inline-flex items-center gap-1">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Projects
+          </Link>
+          <span>/</span>
+          <span className="text-foreground font-medium truncate">
+            {project.friendly_name}
+          </span>
+        </div>
+
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="space-y-2">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-2xl font-bold text-zinc-100">{project.friendly_name}</h1>
-              <LocationBadge location={locSource} />
-              {project.project_type && (
-                <span className="text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/50">
-                  {project.project_type}
+              <h1 className="text-xl sm:text-2xl font-semibold text-foreground tracking-tight">
+                {project.friendly_name}
+              </h1>
+              <StatusBadge status={project.status} size="md" />
+              {clsCfg && (
+                <span
+                  className={cn(
+                    "text-xs px-2 py-0.5 rounded-md border font-medium",
+                    clsCfg.badgeClass
+                  )}
+                >
+                  {clsCfg.label}
                 </span>
               )}
+              {primarySource && <LocationBadge location={locSource} />}
             </div>
-            {primarySource?.local_path ? (
-              <p className="text-xs font-mono text-zinc-400 mt-1.5 break-all">
-                {primarySource.local_path}
-              </p>
+
+            <div className="flex items-center gap-3 flex-wrap text-xs text-muted-foreground">
+              <span className="capitalize">Type: {project.project_type}</span>
+              <span>·</span>
+              <span>Synced {formatRelativeTime(project.last_synced_at)}</span>
+              {project.is_automation_excluded && (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-600 dark:text-amber-400 font-medium">
+                    Excluded from AI Automation
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {liveUrl && (
+              <a
+                href={liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/15 transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                Live Site
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+
+            {!primaryRepo && primarySource && !project.is_archived && !project.is_automation_excluded && (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={isAgentBusy && activeMode === "github_push"}
+                disabled={isAgentBusy}
+                onClick={() => triggerOneClick("github_push")}
+              >
+                <UploadCloud className="w-3.5 h-3.5" />
+                Push to GitHub
+              </Button>
+            )}
+
+            {!primaryDeploy && !project.is_archived && !project.is_automation_excluded && (
+              <Button
+                size="sm"
+                loading={isAgentBusy && activeMode !== "github_push"}
+                disabled={isAgentBusy}
+                onClick={() =>
+                  triggerOneClick(primaryRepo ? "deploy_only" : "full_pipeline")
+                }
+              >
+                <Rocket className="w-3.5 h-3.5" />
+                Deploy Project
+              </Button>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => syncProject.mutate()}
+              loading={syncProject.isPending}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sync
+            </Button>
+
+            {project.is_archived ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => restoreProject.mutate(project.id)}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restore
+              </Button>
             ) : (
-              <p className="text-xs text-zinc-500 mt-1.5 italic">
-                Local source: Not connected
-              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => archiveProject.mutate(project.id)}
+              >
+                <Archive className="w-3.5 h-3.5" />
+                Archive
+              </Button>
             )}
           </div>
-          <div className="flex-shrink-0">
-            <StatusBadge status={project.status} size="lg" />
-          </div>
         </div>
       </div>
 
-      {/* Actions Bar */}
-      <div className="flex items-center gap-2 flex-wrap pb-3 border-b border-zinc-800">
-        {primarySource && (!primaryRepo || !primaryDeploy) && (
-          <Button
-            variant="default"
-            size="sm"
-            disabled={isAgentBusy}
-            loading={isAgentBusy && activeMode === "full_pipeline"}
-            onClick={() => triggerOneClick("full_pipeline")}
-            className="gap-1.5"
-          >
-            <Sparkles className="w-4 h-4" />
-            {isAgentBusy && activeMode === "full_pipeline" ? "Running..." : "Push & Deploy (1-Click)"}
-          </Button>
-        )}
-
-        {primarySource && (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={isAgentBusy}
-            loading={isAgentBusy && activeMode === "github_push"}
-            onClick={() => triggerOneClick("github_push")}
-            className="gap-1.5"
-          >
-            <UploadCloud className="w-4 h-4" />
-            {primaryRepo ? "Push Updates to GitHub" : "Push to GitHub"}
-          </Button>
-        )}
-
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={isAgentBusy}
-          loading={isAgentBusy && activeMode === "deploy_only"}
-          onClick={() => triggerOneClick("deploy_only")}
-          className="gap-1.5 text-emerald-300 hover:text-emerald-200"
-        >
-          <Rocket className="w-4 h-4" />
-          {primaryDeploy ? "Redeploy" : "Deploy Now"}
-        </Button>
-
-        {primaryRepo ? (
-          <Button variant="outline" size="sm" onClick={() => window.open(primaryRepo.html_url, "_blank")} className="gap-1.5">
-            <Github className="w-4 h-4" /> Open GitHub
-          </Button>
-        ) : null}
-        {primaryDeploy?.production_url ? (
-          <Button variant="outline" size="sm" onClick={() => window.open(primaryDeploy.production_url, "_blank")} className="text-emerald-400 border-emerald-800/50 gap-1.5">
-            <Globe className="w-4 h-4" /> Open Live Site
-          </Button>
-        ) : null}
-        <Button variant="outline" size="sm" onClick={() => syncProject.mutate()} loading={syncProject.isPending} className="gap-1.5">
-          <RefreshCw className="w-4 h-4" /> Sync Now
-        </Button>
-        <div className="ml-auto">
-          {project.is_archived ? (
-            <Button variant="ghost" size="sm" onClick={() => restoreProject.mutate(id)} loading={restoreProject.isPending} className="gap-1.5 text-zinc-400">
-              <RotateCcw className="w-4 h-4" /> Restore
-            </Button>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={() => archiveProject.mutate(id)} loading={archiveProject.isPending} className="text-zinc-500 hover:text-zinc-300 gap-1.5">
-              <Archive className="w-4 h-4" /> Archive
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Live AI Automation & Pipeline Status Banner */}
+      {/* Live AI Agent Banner */}
       {agentTask && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {agentTask.status === "executing" || agentTask.status === "approved" || agentTask.status === "analyzing" ? (
-                <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
-              ) : agentTask.status === "completed" ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              ) : agentTask.status === "blocked" ? (
-                <ShieldAlert className="w-4 h-4 text-red-400" />
-              ) : agentTask.status === "failed" ? (
-                <XCircle className="w-4 h-4 text-red-400" />
-              ) : (
-                <Sparkles className="w-4 h-4 text-indigo-400" />
-              )}
-              <span className="text-sm font-semibold text-zinc-200">
-                Automation Status:
-              </span>
-              <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700">
-                {agentTask.status.replace("_", " ")}
-              </span>
-              {checklistItems.length > 0 && (
-                <span className="text-xs font-mono text-zinc-400">
-                  {passedChecks}/9 Passed {notReqChecks > 0 ? `(${notReqChecks} N/A)` : ""}
-                </span>
-              )}
-            </div>
+        <div
+          className={cn(
+            "saas-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+            (agentTask.status === "waiting_approval" ||
+              agentTask.status === "pending_approval") &&
+              "border-primary/40",
+            (agentTask.status === "failed" || agentTask.status === "blocked") &&
+              "border-red-500/40"
+          )}
+        >
+          <div className="flex items-start gap-3">
+            {agentTask.status === "executing" || agentTask.status === "analyzing" ? (
+              <Loader2 className="w-4 h-4 text-amber-500 animate-spin mt-0.5 flex-shrink-0" />
+            ) : agentTask.status === "completed" ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500 mt-0.5 flex-shrink-0" />
+            ) : agentTask.status === "failed" || agentTask.status === "blocked" ? (
+              <ShieldAlert className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-primary mt-0.5 flex-shrink-0" />
+            )}
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button variant="ghost" size="sm" onClick={() => setShowPlanModal(true)} className="text-xs gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5" /> Plan & Env
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setShowLogsModal(true)} className="text-xs gap-1.5">
-                <Terminal className="w-3.5 h-3.5" /> View Logs
-              </Button>
-              {(agentTask.status === "failed" || agentTask.status === "blocked") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={retryTask.isPending}
-                  onClick={() => retryTask.mutate(agentTask.id)}
-                  className="text-xs gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Retry
-                </Button>
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-foreground">
+                AI Agent Status:{" "}
+                <span className="capitalize">{agentTask.status.replace(/_/g, " ")}</span>
+                {agentTask.framework && (
+                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">
+                    ({agentTask.framework})
+                  </span>
+                )}
+              </div>
+              {agentTask.error_message && (
+                <p className="text-xs text-red-500">{agentTask.error_message}</p>
+              )}
+              {agentTask.project_architecture?.deployability_reason && (
+                <p className="text-xs text-muted-foreground">
+                  {agentTask.project_architecture.deployability_reason}
+                </p>
               )}
             </div>
           </div>
 
-          {agentTask.error_message && (
-            <div className="text-xs text-red-300 bg-red-950/40 border border-red-800/50 rounded-lg p-2.5">
-              {agentTask.error_message}
-            </div>
-          )}
+          <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+            {(agentTask.status === "waiting_approval" ||
+              agentTask.status === "pending_approval") && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setShowPlanModal(true)}>
+                  Review Plan
+                </Button>
+                {!agentTask.has_critical_secrets && (
+                  <Button
+                    size="sm"
+                    loading={approveTask.isPending}
+                    onClick={() => approveTask.mutate(agentTask.id)}
+                  >
+                    Approve & Run
+                  </Button>
+                )}
+              </>
+            )}
 
-          {agentTask.execution_logs && agentTask.execution_logs.length > 0 && (
-            <div className="text-xs font-mono text-zinc-400 bg-zinc-950/60 border border-zinc-800/80 rounded-lg px-3 py-2 truncate">
-              Latest: [{agentTask.execution_logs[agentTask.execution_logs.length - 1].step}]{" "}
-              {agentTask.execution_logs[agentTask.execution_logs.length - 1].message}
+            {(agentTask.status === "failed" || agentTask.status === "rejected") && (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={retryTask.isPending}
+                onClick={() => retryTask.mutate(agentTask.id)}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
+              </Button>
+            )}
+
+            {executionLogs.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => setShowLogsModal(true)}>
+                <Terminal className="w-3.5 h-3.5" />
+                Live Modal
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sync error banner */}
+      {project.sync_error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 flex items-start gap-2.5 text-xs text-red-600 dark:text-red-400">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">Sync Error: </span>
+            {project.sync_error}
+          </div>
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <Tabs items={tabItems} value={activeTab} onChange={setActiveTab} />
+
+      {/* ─── TAB 1: OVERVIEW ─── */}
+      {activeTab === "overview" && (
+        <div className="space-y-4">
+          <div className="saas-card rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-foreground">
+              Deployment & Account Identity Overview
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <IdentityCell
+                label="Deployment Platform"
+                value={
+                  project.deployment_platform ? (
+                    <ProviderBadge provider={project.deployment_platform} />
+                  ) : (
+                    "None Detected"
+                  )
+                }
+              />
+              <IdentityCell
+                label="Live URL"
+                value={
+                  liveUrl ? (
+                    <a
+                      href={liveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline inline-flex items-center gap-1 break-all"
+                    >
+                      {liveUrl}
+                      <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                    </a>
+                  ) : (
+                    "Not Deployed"
+                  )
+                }
+              />
+              <IdentityCell
+                label="Account Email"
+                value={
+                  project.provider_account_email ||
+                  (project.deployment_platform ? "Unknown / Connect Account" : "—")
+                }
+              />
+              <IdentityCell
+                label="Account Name / Team"
+                value={
+                  [project.provider_account_name, project.provider_team]
+                    .filter(Boolean)
+                    .join(" · ") || "—"
+                }
+              />
+              <IdentityCell
+                label="Account Connection"
+                value={
+                  project.account_connection_status
+                    ? project.account_connection_status.replace(/_/g, " ")
+                    : "—"
+                }
+              />
+              <IdentityCell
+                label="Discovery Status"
+                value={
+                  project.deployment_discovery_status &&
+                  DISCOVERY_STATUS_CONFIG[project.deployment_discovery_status] ? (
+                    <span>
+                      {DISCOVERY_STATUS_CONFIG[project.deployment_discovery_status].shortLabel}
+                    </span>
+                  ) : (
+                    "—"
+                  )
+                }
+              />
+              <IdentityCell
+                label="Last Verified"
+                value={
+                  project.last_verified_at
+                    ? formatDateTime(project.last_verified_at)
+                    : "Never"
+                }
+              />
+              <IdentityCell
+                label="Last Synced"
+                value={
+                  project.last_synced_at
+                    ? formatDateTime(project.last_synced_at)
+                    : "Never"
+                }
+              />
+            </div>
+          </div>
+
+          {project.notes && (
+            <div className="saas-card rounded-xl p-5 space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Project Notes
+              </h3>
+              <p className="text-sm text-foreground whitespace-pre-wrap">
+                {project.notes}
+              </p>
             </div>
           )}
         </div>
       )}
 
-      {/* Info grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Local Source Details */}
-        <DetailSection icon={<HardDrive className="w-4 h-4 text-amber-400" />} title="Local Project Status">
-          {primarySource ? (
-            <dl className="space-y-2.5">
-              <DetailRow label="Location" value={primarySource.local_path} mono />
-              <DetailRow label="Git Initialized" value={primarySource.has_git ? "Yes" : "No"} />
-              {primarySource.git_branch ? (
-                <DetailRow label="Current Branch" value={primarySource.git_branch} mono icon={<GitBranch className="w-3.5 h-3.5" />} />
-              ) : null}
-              {primarySource.git_remote_url ? (
-                <DetailRow label="Remote Origin" value={primarySource.git_remote_url} mono truncate />
-              ) : (
-                <DetailRow label="Remote Origin" value="None configured" />
-              )}
-              {primarySource.detected_frameworks?.length > 0 ? (
-                <DetailRow label="Frameworks" value={primarySource.detected_frameworks.join(", ")} />
-              ) : null}
-              {primarySource.detected_languages?.length > 0 ? (
-                <DetailRow label="Languages" value={primarySource.detected_languages.join(", ")} />
-              ) : null}
-              <DetailRow
-                label="Last Scanned"
-                value={primarySource.last_scanned_at ? formatRelativeTime(primarySource.last_scanned_at) : "Never"}
-              />
-            </dl>
-          ) : (
-            <div className="text-sm text-zinc-500 space-y-1">
-              <p className="font-medium text-amber-400">Local Source: Not connected</p>
-              <p className="text-xs">No local directory linked to this project record.</p>
+      {/* ─── TAB 2: SOURCE CODE ─── */}
+      {activeTab === "source" && (
+        <div className="space-y-3">
+          {project.local_sources?.length === 0 ? (
+            <div className="saas-card rounded-xl p-8 text-center text-sm text-muted-foreground">
+              No local filesystem folder mapped to this project yet.
             </div>
-          )}
-        </DetailSection>
+          ) : (
+            project.local_sources.map((src) => (
+              <div key={src.id} className="saas-card rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <div className="text-sm font-semibold text-foreground font-mono break-all">
+                      {src.local_path}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      Folder: {src.folder_name} · Scanned{" "}
+                      {formatRelativeTime(src.last_scanned_at)}
+                    </div>
+                  </div>
+                  <span
+                    className={cn(
+                      "text-xs px-2.5 py-0.5 rounded-full border font-medium",
+                      src.is_accessible
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                        : "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/25"
+                    )}
+                  >
+                    {src.is_accessible ? "Accessible on Disk" : "Missing on Disk"}
+                  </span>
+                </div>
 
-        {/* GitHub Repository Details */}
-        <DetailSection icon={<Github className="w-4 h-4 text-zinc-300" />} title="GitHub Integration">
-          {primaryRepo ? (
-            <dl className="space-y-2.5">
-              <DetailRow label="Repository" value={primaryRepo.name} mono link={primaryRepo.html_url} />
-              <DetailRow label="Owner" value={primaryRepo.owner} />
-              <DetailRow label="Visibility" value={primaryRepo.is_private ? "Private" : "Public"} />
-              <DetailRow label="Default Branch" value={primaryRepo.default_branch} mono />
-              {primaryRepo.primary_language ? (
-                <DetailRow label="Language" value={primaryRepo.primary_language} />
-              ) : null}
-              {primaryRepo.pushed_at ? (
-                <DetailRow label="Last Push" value={formatRelativeTime(primaryRepo.pushed_at)} icon={<Clock className="w-3.5 h-3.5" />} />
-              ) : null}
-            </dl>
-          ) : (
-            <div className="text-sm text-zinc-500 space-y-1">
-              <p className="font-medium text-zinc-400">GitHub: Not found</p>
-              <p className="text-xs">No active GitHub repository linked to this project.</p>
-            </div>
-          )}
-        </DetailSection>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-border/60">
+                  <div>
+                    <span className="text-muted-foreground block">Git Status</span>
+                    <span className="font-medium text-foreground">
+                      {src.has_git ? `Branch: ${src.git_branch || "default"}` : "No .git repository"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Git Remote</span>
+                    <span className="font-mono text-foreground break-all">
+                      {src.git_remote_url || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Head Commit</span>
+                    <span className="font-mono text-foreground">
+                      {src.git_head_commit ? src.git_head_commit.slice(0, 10) : "—"}
+                    </span>
+                  </div>
+                </div>
 
-        {/* Deployments Section */}
-        <DetailSection
-          icon={<Globe className="w-4 h-4 text-emerald-400" />}
-          title={`Deployment Information${project.deployments?.length > 1 ? ` (${project.deployments.length})` : ""}`}
-        >
-          {(!project.deployments || project.deployments.length === 0) ? (
-            <div className="text-sm text-zinc-500 space-y-1">
-              <p className="font-medium text-zinc-400">Not Deployed</p>
-              <p className="text-xs">No deployment verified on any connected provider account.</p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {project.deployments.map((dep, idx) => (
-                <div key={dep.id} className={idx > 0 ? "pt-4 border-t border-zinc-800" : ""}>
-                  <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <ProviderBadge provider={dep.provider} />
-                    <span className={`text-xs font-medium px-1.5 py-0.5 rounded ${
-                      ["ready", "live", "active"].includes(dep.status)
-                        ? "bg-emerald-500/10 text-emerald-400"
-                        : "bg-zinc-800 text-zinc-400"
-                    }`}>
-                      {dep.status}
-                    </span>
-                    <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                      dep.deployment_type === "frontend"
-                        ? "bg-sky-500/10 text-sky-400 border border-sky-500/20"
-                        : "bg-purple-500/10 text-purple-400 border border-purple-500/20"
-                    }`}>
-                      {dep.deployment_type || "frontend"}
-                    </span>
-                    {dep.is_primary && (
-                      <span className="text-[10px] bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded px-1 font-semibold">PRIMARY</span>
+                {(src.detected_frameworks?.length > 0 ||
+                  src.detected_languages?.length > 0) && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-2">
+                    {[...(src.detected_frameworks || []), ...(src.detected_languages || [])].map(
+                      (tech) => (
+                        <span
+                          key={tech}
+                          className="text-[11px] font-mono px-2 py-0.5 rounded bg-secondary border border-border text-foreground"
+                        >
+                          {tech}
+                        </span>
+                      )
                     )}
                   </div>
-                  <dl className="space-y-2">
-                    {dep.provider_account_display?.display_name ? (
-                      <DetailRow label="Account" value={dep.provider_account_display.display_name} />
-                    ) : dep.provider_account_email ? (
-                      <DetailRow label="Account" value={dep.provider_account_email} />
-                    ) : null}
-                    <DetailRow label="Provider Project" value={dep.provider_project_name} mono />
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* ─── TAB 3: GITHUB ─── */}
+      {activeTab === "github" && (
+        <div className="space-y-4">
+          {project.github_repositories?.length === 0 ? (
+            <div className="saas-card rounded-xl p-8 text-center text-sm text-muted-foreground">
+              No GitHub repository linked to this project.
+            </div>
+          ) : (
+            project.github_repositories.map((repo) => (
+              <div key={repo.id} className="saas-card rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <a
+                      href={repo.html_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-semibold text-foreground hover:text-primary font-mono inline-flex items-center gap-1.5"
+                    >
+                      <Github className="w-4 h-4" />
+                      {repo.full_name}
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    {repo.description && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {repo.description}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-secondary border border-border text-foreground">
+                      {repo.is_private ? "Private" : "Public"}
+                    </span>
+                    {repo.primary_language && (
+                      <span className="px-2 py-0.5 rounded bg-secondary border border-border font-mono text-foreground">
+                        {repo.primary_language}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 text-xs text-muted-foreground pt-2 border-t border-border/60">
+                  <span className="inline-flex items-center gap-1 font-mono">
+                    <GitBranch className="w-3.5 h-3.5" />
+                    {repo.default_branch}
+                  </span>
+                  <span>Last pushed {formatRelativeTime(repo.pushed_at)}</span>
+                </div>
+              </div>
+            ))
+          )}
+
+          {project.github_discoveries && project.github_discoveries.length > 0 && (
+            <div className="saas-card rounded-xl p-5 space-y-3">
+              <h3 className="text-sm font-semibold text-foreground">
+                GitHub Deployment Discovery Signals ({project.github_discoveries.length})
+              </h3>
+              <div className="space-y-2">
+                {project.github_discoveries.map((disc) => (
+                  <div
+                    key={disc.id}
+                    className="rounded-lg border border-border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <ProviderBadge provider={disc.provider} />
+                        <span className="font-medium text-foreground">
+                          {disc.discovered_project_name || disc.repository_full_name}
+                        </span>
+                        <span
+                          className={cn(
+                            "text-[10px] px-2 py-0.5 rounded-full border",
+                            DISCOVERY_STATUS_CONFIG[disc.status]?.badgeClass
+                          )}
+                        >
+                          {DISCOVERY_STATUS_CONFIG[disc.status]?.shortLabel || disc.status}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground">{disc.reason}</p>
+                    </div>
+                    {disc.user_review_status === "pending" && (
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            reviewDiscovery.mutate({ id: disc.id, action: "confirm" })
+                          }
+                        >
+                          Confirm
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() =>
+                            reviewDiscovery.mutate({ id: disc.id, action: "reject" })
+                          }
+                        >
+                          Dismiss
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── TAB 4: DEPLOYMENTS ─── */}
+      {activeTab === "deployments" && (
+        <div className="space-y-3">
+          {project.deployments?.length === 0 ? (
+            <div className="saas-card rounded-xl p-8 text-center text-sm text-muted-foreground">
+              No deployments discovered for this project yet.
+            </div>
+          ) : (
+            project.deployments.map((dep) => (
+              <div key={dep.id} className="saas-card rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <ProviderBadge provider={dep.provider} />
+                    <span className="text-sm font-semibold text-foreground">
+                      {dep.provider_project_name || project.friendly_name}
+                    </span>
+                    {dep.deployment_type && (
+                      <span className="text-[11px] uppercase px-2 py-0.5 rounded bg-secondary border border-border text-muted-foreground">
+                        {dep.deployment_type}
+                      </span>
+                    )}
+                    {dep.is_primary && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/15 text-primary font-medium">
+                        Primary
+                      </span>
+                    )}
+                  </div>
+
+                  <span
+                    className={cn(
+                      "text-xs font-medium px-2.5 py-0.5 rounded-full border capitalize",
+                      ["ready", "active", "live"].includes(dep.status)
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                        : "bg-secondary text-muted-foreground border-border"
+                    )}
+                  >
+                    {dep.status || "unknown"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-border/60">
+                  <div>
+                    <span className="text-muted-foreground block">Production URL</span>
                     {dep.production_url ? (
-                      <DetailRow label="Live URL" value={dep.production_url} link={dep.production_url} />
-                    ) : null}
-                    {dep.production_domain ? (
-                      <DetailRow label="Domain" value={dep.production_domain} mono />
-                    ) : null}
-                    {dep.deployed_at ? (
-                      <DetailRow label="Last Deploy" value={formatRelativeTime(dep.deployed_at)} icon={<Clock className="w-3.5 h-3.5" />} />
-                    ) : null}
-                    {dep.commit_sha ? (
-                      <DetailRow label="Commit" value={dep.commit_sha.slice(0, 8)} mono />
-                    ) : null}
-                  </dl>
+                      <a
+                        href={dep.production_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-primary hover:underline inline-flex items-center gap-1 break-all font-medium"
+                      >
+                        {dep.production_url}
+                        <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Connected Account</span>
+                    <span className="text-foreground font-medium break-all">
+                      {dep.provider_account_display?.email ||
+                        dep.provider_account_email ||
+                        dep.provider_account_display?.display_name ||
+                        dep.provider_account_name ||
+                        "Unknown"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Last Deployed</span>
+                    <span className="text-foreground">
+                      {dep.deployed_at ? formatDateTime(dep.deployed_at) : "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* ─── TAB 5: ENVIRONMENT VARIABLES ─── */}
+      {activeTab === "env_vars" && (
+        <div className="saas-card rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Detected Environment Variables
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Configure required runtime secrets & variables passed cleanly during AI deployment.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {!agentTask && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={analyzeSingle.isPending}
+                  onClick={() => analyzeSingle.mutate({ projectId: id })}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Scan Env Vars
+                </Button>
+              )}
+              {agentTask && envInventory.length > 0 && (
+                <Button
+                  size="sm"
+                  loading={setEnvVarsMutation.isPending}
+                  onClick={() =>
+                    setEnvVarsMutation.mutate({
+                      taskId: agentTask.id,
+                      envVars: envDraft,
+                    })
+                  }
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Save Values
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {envInventory.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-6 text-center">
+              No environment variables inventoried yet. Run AI Analysis to detect required variables.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {envInventory.map((envItem) => (
+                <div
+                  key={envItem.key}
+                  className="rounded-lg border border-border p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+                >
+                  <div className="md:col-span-5 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-xs font-semibold text-foreground">
+                        {envItem.key}
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-secondary border border-border text-muted-foreground uppercase">
+                        {envItem.category.replace(/_/g, " ")}
+                      </span>
+                      {envItem.is_required && (
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                          Required
+                        </span>
+                      )}
+                    </div>
+                    {envItem.description && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {envItem.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-3 text-[11px] text-muted-foreground">
+                    Service: <span className="font-medium text-foreground capitalize">{envItem.target_service}</span>
+                    <div>
+                      Local: {envItem.has_local_value ? "Present (.env)" : "Not set locally"}
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <input
+                      type="password"
+                      value={envDraft[envItem.key] ?? ""}
+                      onChange={(e) =>
+                        setEnvDraft((prev) => ({
+                          ...prev,
+                          [envItem.key]: e.target.value,
+                        }))
+                      }
+                      placeholder={
+                        envItem.has_local_value
+                          ? envItem.masked_value || "Configured locally (override...)"
+                          : "Enter variable value..."
+                      }
+                      className="w-full h-8 px-2.5 text-xs font-mono rounded-lg bg-background border border-input text-foreground"
+                    />
+                  </div>
                 </div>
               ))}
             </div>
           )}
-        </DetailSection>
+        </div>
+      )}
 
-        {/* Sync & Health */}
-        <DetailSection icon={<RefreshCw className="w-4 h-4 text-indigo-400" />} title="Sync Status">
-          <dl className="space-y-2.5">
-            <DetailRow label="Last Synced" value={project.last_synced_at ? formatRelativeTime(project.last_synced_at) : "Never"} />
-            <DetailRow label="Last Successful" value={project.last_successful_sync_at ? formatRelativeTime(project.last_successful_sync_at) : "Never"} />
-            <DetailRow label="Project Classification" value={project.status.replace("_", " ").toUpperCase()} />
-            {project.sync_error ? (
-              <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded p-2.5 mt-2">
-                <span className="font-medium block mb-0.5">Sync Alert:</span>
-                {project.sync_error}
+      {/* ─── TAB 6: AI ANALYSIS & GOVERNANCE ─── */}
+      {activeTab === "ai_analysis" && (
+        <div className="space-y-4">
+          {checklistEntries.length > 0 && (
+            <div className="saas-card rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-foreground">
+                  9-Step Deployment Readiness Checklist
+                </h2>
+                {agentTask?.project_architecture?.framework && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-secondary border border-border text-foreground">
+                    {agentTask.project_architecture.framework}
+                  </span>
+                )}
               </div>
-            ) : null}
-          </dl>
-        </DetailSection>
-      </div>
 
-      {/* Detection & Mapping Details (if any mappings exist) */}
-      {project.repository_mappings && project.repository_mappings.length > 0 && (
-        <DetailSection icon={<Compass className="w-4 h-4 text-violet-400" />} title="Detection & Repository Mapping">
-          <div className="space-y-3">
-            {project.repository_mappings.map((mapping) => (
-              <div key={mapping.id} className="p-3 rounded-lg bg-zinc-800/40 border border-zinc-700/50 flex items-center justify-between gap-3 text-xs flex-wrap sm:flex-nowrap">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-zinc-200">{mapping.repository?.full_name || mapping.repository?.name}</span>
-                    <span className="text-[10px] bg-zinc-700 text-zinc-300 px-1.5 py-0.5 rounded font-mono">
-                      {Math.round(mapping.confidence * 100)}% Match
-                    </span>
-                    {mapping.is_confirmed ? (
-                      <span className="flex items-center gap-1 text-emerald-400 text-[10px]">
-                        <CheckCircle2 className="w-3 h-3" /> Confirmed
-                      </span>
-                    ) : mapping.is_rejected ? (
-                      <span className="flex items-center gap-1 text-zinc-500 text-[10px]">
-                        <XCircle className="w-3 h-3" /> Rejected
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 text-amber-400 text-[10px]">
-                        <AlertCircle className="w-3 h-3" /> Needs Review
-                      </span>
-                    )}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {checklistEntries.map(([key, item]) => (
+                  <div
+                    key={key}
+                    className="rounded-lg border border-border p-3 flex items-start gap-2.5 text-xs"
+                  >
+                    <span
+                      className={cn(
+                        "w-2 h-2 rounded-full mt-1.5 flex-shrink-0",
+                        item?.status === "passed" && "bg-emerald-500",
+                        item?.status === "failed" && "bg-red-500",
+                        item?.status === "blocked" && "bg-red-500",
+                        item?.status === "waiting_approval" && "bg-indigo-500",
+                        (!item ||
+                          item.status === "pending" ||
+                          item.status === "not_required") &&
+                          "bg-muted-foreground/40"
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium text-foreground">{item?.title}</div>
+                      {item?.message && (
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          {item.message}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  {mapping.match_reason && (
-                    <p className="text-zinc-400">{mapping.match_reason}</p>
-                  )}
-                  <p className="text-[10px] text-zinc-500 font-mono">Method: {mapping.match_method}</p>
-                </div>
+                ))}
               </div>
-            ))}
+            </div>
+          )}
+
+          {/* Preserved Governance Controls: Manual Classification, AI Exclusion, Inventory Removal */}
+          <ProjectDetailGovernanceSection project={project} />
+        </div>
+      )}
+
+      {/* ─── TAB 7: ACTIVITY ─── */}
+      {activeTab === "activity" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="saas-card rounded-xl p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-foreground">
+              Status Transitions
+            </h2>
+            {project.status_history?.length === 0 ? (
+              <p className="text-xs text-muted-foreground py-6 text-center">
+                No status transitions recorded yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {project.status_history.map((h) => (
+                  <div
+                    key={h.id}
+                    className="border-b border-border/60 pb-2.5 last:border-0 text-xs flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-medium text-foreground">
+                        {h.from_status.replace(/_/g, " ")} →{" "}
+                        {h.to_status.replace(/_/g, " ")}
+                      </div>
+                      {h.reason && (
+                        <div className="text-muted-foreground">{h.reason}</div>
+                      )}
+                    </div>
+                    <time className="text-[11px] text-muted-foreground flex-shrink-0">
+                      {formatRelativeTime(h.changed_at)}
+                    </time>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        </DetailSection>
+
+          <div className="saas-card rounded-xl p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-foreground">
+              Recent Sync Events
+            </h2>
+            {projectEvents.length === 0 ? (
+              <p className="text-xs text-muted-foreground py-6 text-center">
+                No recent project-specific sync events.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {projectEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="border-b border-border/60 pb-2.5 last:border-0 text-xs flex items-start justify-between gap-3"
+                  >
+                    <span className="text-foreground">{ev.message}</span>
+                    <time className="text-[11px] text-muted-foreground flex-shrink-0">
+                      {formatRelativeTime(ev.created_at)}
+                    </time>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ─── TAB 8: LOGS ─── */}
+      {activeTab === "logs" && (
+        <div className="saas-card rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h2 className="text-sm font-semibold text-foreground">
+              AI Execution Logs ({filteredLogs.length})
+            </h2>
+            <div className="flex items-center gap-1.5">
+              {(["all", "info", "warning", "error"] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setLogLevelFilter(lvl)}
+                  className={cn(
+                    "text-xs px-2.5 py-1 rounded-md border capitalize transition-colors",
+                    logLevelFilter === lvl
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-card text-muted-foreground border-border hover:text-foreground"
+                  )}
+                >
+                  {lvl}
+                </button>
+              ))}
+              {agentTask && (
+                <Button size="sm" variant="outline" onClick={() => setShowLogsModal(true)}>
+                  Live Stream
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {filteredLogs.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-8 text-center">
+              No execution logs recorded yet for this filter.
+            </p>
+          ) : (
+            <div className="rounded-lg border border-border bg-background/60 p-3 space-y-1.5 font-mono text-xs max-h-[460px] overflow-y-auto">
+              {filteredLogs.map((log, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    "flex items-start gap-3 py-1 border-b border-border/40 last:border-0",
+                    log.level === "error"
+                      ? "text-red-500"
+                      : log.level === "warning"
+                      ? "text-amber-500"
+                      : "text-foreground"
+                  )}
+                >
+                  <span className="text-[11px] text-muted-foreground flex-shrink-0">
+                    {new Date(log.timestamp).toLocaleTimeString()}
+                  </span>
+                  <span className="text-muted-foreground flex-shrink-0">
+                    [{log.step}]
+                  </span>
+                  <span className="break-words">{log.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {showPlanModal && agentTask && (
@@ -480,46 +1154,17 @@ export default function ProjectDetailPage({ params }: ProjectDetailPageProps) {
   );
 }
 
-// ── Sub-components ────────────────────────────────────────────────────────
-
-function DetailSection({ icon, title, children }: {
-  icon: React.ReactNode;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-4">
-        {icon}
-        <h3 className="text-sm font-semibold text-zinc-300 uppercase tracking-wide">{title}</h3>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function DetailRow({ label, value, mono, link, icon, truncate }: {
+function IdentityCell({
+  label,
+  value,
+}: {
   label: string;
-  value: string | null | undefined;
-  mono?: boolean;
-  link?: string;
-  icon?: React.ReactNode;
-  truncate?: boolean;
+  value: React.ReactNode;
 }) {
-  if (!value) return null;
   return (
-    <div className="flex items-start gap-2 justify-between">
-      <dt className="text-xs text-zinc-500 flex-shrink-0 min-w-[80px]">{label}</dt>
-      <dd className={`text-sm text-zinc-200 text-right ${mono ? "font-mono" : ""} ${truncate ? "truncate max-w-[200px]" : ""}`}>
-        {link ? (
-          <a href={link} target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 justify-end">
-            {icon}{value}<ExternalLink className="w-3 h-3" />
-          </a>
-        ) : (
-          <span className="flex items-center gap-1 justify-end">{icon}{value}</span>
-        )}
-      </dd>
+    <div className="rounded-lg border border-border/80 bg-background/50 p-3 space-y-1">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="font-medium text-foreground capitalize">{value}</div>
     </div>
   );
 }
-

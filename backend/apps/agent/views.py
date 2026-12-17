@@ -18,6 +18,7 @@ from .models import AgentTask, AgentTaskStatus, AgentTaskType
 from .serializers import AgentTaskSerializer, AgentTaskListSerializer
 from .tasks import analyze_single_project_async, analyze_all_projects_async, execute_agent_task_async
 from .analyzer import ProjectAnalyzer
+from .repair import AgentAutonomousRepairer
 
 logger = logging.getLogger(__name__)
 
@@ -40,17 +41,58 @@ class AgentOverviewView(APIView):
                 et.append_log("recovery", "Process was interrupted by server restart; marked for safe retry.", "warning")
                 et.save(update_fields=["status", "error_message", "execution_logs", "updated_at"])
 
-        base_projects = Project.objects.filter(is_archived=False)
+        base_projects = Project.objects.filter(is_archived=False, is_removed_from_inventory=False)
 
         total_projects = base_projects.count()
         missing_github = base_projects.filter(status=ProjectStatus.LOCAL_ONLY).count()
         missing_deployment = base_projects.filter(status=ProjectStatus.GITHUB_ONLY).count()
 
-        waiting_approval = AgentTask.objects.filter(status=AgentTaskStatus.PENDING_APPROVAL).count()
-        currently_executing = AgentTask.objects.filter(status=AgentTaskStatus.EXECUTING).count()
-        completed = AgentTask.objects.filter(status=AgentTaskStatus.COMPLETED).count()
-        failed = AgentTask.objects.filter(status=AgentTaskStatus.FAILED).count()
-        blocked = AgentTask.objects.filter(status=AgentTaskStatus.BLOCKED).count()
+        waiting_approval = AgentTask.objects.filter(
+            status=AgentTaskStatus.PENDING_APPROVAL,
+            project__is_removed_from_inventory=False,
+        ).count()
+        currently_executing = AgentTask.objects.filter(
+            status=AgentTaskStatus.EXECUTING,
+            project__is_removed_from_inventory=False,
+        ).count()
+        completed = AgentTask.objects.filter(
+            status=AgentTaskStatus.COMPLETED,
+            project__is_removed_from_inventory=False,
+        ).count()
+        failed = AgentTask.objects.filter(
+            status=AgentTaskStatus.FAILED,
+            project__is_removed_from_inventory=False,
+        ).count()
+        blocked = AgentTask.objects.filter(
+            status=AgentTaskStatus.BLOCKED,
+            project__is_removed_from_inventory=False,
+        ).count()
+        repair_tasks = AgentTask.objects.filter(project__is_removed_from_inventory=False)
+        fixable_errors = sum(
+            len([
+                error
+                for error in ((task.result_details or {}).get("errors") or [])
+                if error.get("fixable")
+            ])
+            for task in repair_tasks
+        )
+        approval_errors = sum(
+            len([
+                error
+                for error in ((task.result_details or {}).get("errors") or [])
+                if error.get("approval_required")
+            ])
+            for task in repair_tasks
+        )
+        repaired_projects = sum(
+            1
+            for task in repair_tasks
+            if sum(
+                1
+                for error in ((task.result_details or {}).get("errors") or [])
+                if error.get("status") == "fixed"
+            ) > 0
+        )
 
         ready_for_push = AgentTask.objects.filter(
             Q(status=AgentTaskStatus.PENDING_APPROVAL) | Q(status=AgentTaskStatus.DRAFT),
@@ -73,6 +115,9 @@ class AgentOverviewView(APIView):
             "completed": completed,
             "failed": failed,
             "blocked": blocked,
+            "fixable_errors": fixable_errors,
+            "approval_errors": approval_errors,
+            "repaired_projects": repaired_projects,
         })
 
 
@@ -91,7 +136,7 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         return AgentTaskSerializer
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().filter(project__is_removed_from_inventory=False)
         status_param = self.request.query_params.get("status")
         task_type = self.request.query_params.get("task_type")
         search = self.request.query_params.get("search")
@@ -113,6 +158,124 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
                 | Q(deployment_plan__provider__icontains=search)
             )
         return qs
+
+    @action(detail=True, methods=["post"], url_path="fix")
+    def fix_project(self, request, pk=None):
+        """Analyze and apply only safe, reversible fixes for one project."""
+        task = self.get_object()
+        if task.project.is_automation_excluded or task.project.is_removed_from_inventory:
+            return Response(
+                {"error": "This project is excluded from AI automation."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if task.status == AgentTaskStatus.EXECUTING:
+            return Response({"error": "A repair is already executing."}, status=status.HTTP_400_BAD_REQUEST)
+
+        task.status = AgentTaskStatus.EXECUTING
+        task.executed_at = timezone.now()
+        task.append_log("repair", "Starting autonomous error analysis and safe repair.", "info")
+        task.save(update_fields=["status", "executed_at", "updated_at"])
+
+        def _worker():
+            repairer = AgentAutonomousRepairer(task)
+            analysis = repairer.analyze_project_errors()
+            if analysis.get("ok"):
+                repairer.fix_detected_errors()
+            current = AgentTask.objects.get(id=task.id)
+            current.refresh_from_db()
+            result = dict(current.result_details or {})
+            errors = list(result.get("errors") or [])
+            fixed = sum(1 for error in errors if error.get("status") == "fixed")
+            verification = result.get("verification") or {}
+            if verification and verification.get("ok") is False:
+                current.status = AgentTaskStatus.FAILED
+                current.error_message = "Repair verification failed. The repair checkpoint is available for rollback."
+            elif fixed:
+                current.status = AgentTaskStatus.COMPLETED
+                current.error_message = ""
+            elif any(error.get("approval_required") or not error.get("fixable") for error in errors):
+                current.status = AgentTaskStatus.BLOCKED
+                current.error_message = "One or more errors require manual intervention or approval."
+            else:
+                current.status = AgentTaskStatus.COMPLETED
+            current.completed_at = timezone.now()
+            current.save(update_fields=["status", "error_message", "completed_at", "updated_at"])
+
+        thread = threading.Thread(
+            target=_worker,
+            daemon=True,
+            name=f"agent-repair-{str(task.id)[:8]}",
+        )
+        thread.start()
+        return Response(
+            {"message": "Project repair started in the background.", "task": AgentTaskSerializer(task).data},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @action(detail=False, methods=["post"], url_path="fix-all")
+    def fix_all(self, request):
+        """Analyze and repair all eligible projects while isolating project failures."""
+        project_ids = list(
+            Project.objects.filter(
+                is_archived=False,
+                is_removed_from_inventory=False,
+                is_automation_excluded=False,
+                is_technical=True,
+            ).values_list("id", flat=True)
+        )
+
+        def _worker():
+            for project_id in project_ids:
+                try:
+                    project = Project.objects.get(id=project_id)
+                    analyzer = ProjectAnalyzer(project, request.user)
+                    task = analyzer.run_full_analysis()
+                    task.status = AgentTaskStatus.EXECUTING
+                    task.save(update_fields=["status", "updated_at"])
+                    repairer = AgentAutonomousRepairer(task)
+                    repairer.analyze_project_errors()
+                    repairer.fix_detected_errors()
+                    task.refresh_from_db()
+                    errors = list((task.result_details or {}).get("errors") or [])
+                    verification = (task.result_details or {}).get("verification") or {}
+                    if verification and verification.get("ok") is False:
+                        task.status = AgentTaskStatus.FAILED
+                        task.error_message = "Repair verification failed."
+                    elif any(error.get("approval_required") or not error.get("fixable") for error in errors):
+                        task.status = AgentTaskStatus.BLOCKED
+                    else:
+                        task.status = AgentTaskStatus.COMPLETED
+                    task.completed_at = timezone.now()
+                    task.save(update_fields=["status", "error_message", "completed_at", "updated_at"])
+                except Exception as exc:
+                    logger.exception("Fix-all failed for project %s", project_id)
+                    task = AgentTask.objects.filter(project_id=project_id).order_by("-updated_at").first()
+                    if task:
+                        task.status = AgentTaskStatus.FAILED
+                        task.error_message = str(exc)
+                        task.save(update_fields=["status", "error_message", "updated_at"])
+
+        threading.Thread(target=_worker, daemon=True, name="agent-repair-all").start()
+        return Response(
+            {"message": f"Safe repair started for {len(project_ids)} eligible project(s).", "project_count": len(project_ids)},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @action(detail=True, methods=["post"], url_path="rollback")
+    def rollback_project(self, request, pk=None):
+        """Rollback only AI-generated file changes from the latest repair checkpoint."""
+        task = self.get_object()
+        repairer = AgentAutonomousRepairer(task)
+        rollback = repairer.rollback_checkpoint()
+        if not rollback["ok"]:
+            return Response({"error": rollback["error"]}, status=status.HTTP_400_BAD_REQUEST)
+        task.status = AgentTaskStatus.PENDING_APPROVAL
+        task.error_message = "Repair rolled back. Re-analysis is recommended."
+        task.save(update_fields=["status", "error_message", "updated_at"])
+        return Response(
+            {"message": "AI-generated repair changes rolled back.", "rollback": rollback, "task": AgentTaskSerializer(task).data},
+            status=status.HTTP_200_OK,
+        )
 
     @action(detail=False, methods=["post"], url_path="analyze")
     def analyze(self, request):
@@ -229,6 +392,12 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         task.append_log("cancel", "Project was cancelled and permanently excluded from automation by user.", "warning")
         task.save(update_fields=["status", "is_excluded", "excluded_at", "execution_logs", "updated_at"])
 
+        project = task.project
+        if not project.is_automation_excluded:
+            project.is_automation_excluded = True
+            project.automation_excluded_at = timezone.now()
+            project.save(update_fields=["is_automation_excluded", "automation_excluded_at", "updated_at"])
+
         serializer = AgentTaskSerializer(task)
         return Response(
             {"message": "Task cancelled and permanently excluded from automation queue.", "task": serializer.data},
@@ -244,6 +413,12 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         task.status = AgentTaskStatus.PENDING_APPROVAL
         task.append_log("restore", "Project was restored to active automation queue by user.", "info")
         task.save(update_fields=["is_excluded", "excluded_at", "status", "execution_logs", "updated_at"])
+
+        project = task.project
+        if project.is_automation_excluded:
+            project.is_automation_excluded = False
+            project.automation_excluded_at = None
+            project.save(update_fields=["is_automation_excluded", "automation_excluded_at", "updated_at"])
 
         # Re-run fresh analysis
         analyzer = ProjectAnalyzer(task.project, request.user)
@@ -274,7 +449,7 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
         deployment_plan["custom_env_vars"] = custom_env
 
         # Also update env_inventory in architecture to mark them as provided with masked preview
-        arch = dict(task.architecture or {})
+        arch = dict(task.project_architecture or {})
         inventory = list(arch.get("env_inventory") or [])
         for item in inventory:
             k = item.get("key")
@@ -284,9 +459,9 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
                 item["masked_value"] = f"{val[:2]}...{val[-2:]}" if len(val) > 4 else "***"
         arch["env_inventory"] = inventory
 
-        task.architecture = arch
+        task.project_architecture = arch
         task.deployment_plan = deployment_plan
-        task.save(update_fields=["architecture", "deployment_plan", "updated_at"])
+        task.save(update_fields=["project_architecture", "deployment_plan", "updated_at"])
 
         serializer = AgentTaskSerializer(task)
         return Response(
@@ -381,8 +556,10 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
                 )
 
         if effective_mode in [AgentTaskType.DEPLOY_ONLY, AgentTaskType.FULL_PIPELINE]:
+            from .analyzer import _select_preferred_provider_account
+
             arch = task.project_architecture or {}
-            deploy_plan = task.deployment_plan or {}
+            deploy_plan = dict(task.deployment_plan or {})
             if effective_mode == AgentTaskType.DEPLOY_ONLY:
                 if not arch.get("is_deployable_web"):
                     return Response(
@@ -390,10 +567,26 @@ class AgentTaskViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 if deploy_plan.get("provider", "none") == "none":
-                    return Response(
-                        {"error": "No active Vercel, Render, or Netlify account connected. Please connect one in Settings."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
+                    preferred_vc = _select_preferred_provider_account("vercel")
+                    if preferred_vc:
+                        deploy_plan["provider"] = "vercel"
+                        deploy_plan["provider_account_id"] = str(preferred_vc.id)
+                        deploy_plan["provider_account_label"] = preferred_vc.display_name
+                        task.deployment_plan = deploy_plan
+                        task.save(update_fields=["deployment_plan", "updated_at"])
+                    else:
+                        return Response(
+                            {"error": "No active Vercel, Render, or Netlify account connected. Please connect one in Settings."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                elif deploy_plan.get("provider") == "vercel":
+                    # Ensure kunalkr42011@gmail.com Vercel account is selected when deploying
+                    preferred_vc = _select_preferred_provider_account("vercel")
+                    if preferred_vc:
+                        deploy_plan["provider_account_id"] = str(preferred_vc.id)
+                        deploy_plan["provider_account_label"] = preferred_vc.display_name
+                        task.deployment_plan = deploy_plan
+                        task.save(update_fields=["deployment_plan", "updated_at"])
 
         task.task_type = effective_mode
         task.error_message = ""

@@ -87,3 +87,118 @@ export function useUpdateProject() {
     },
   });
 }
+
+export function useClassifyProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: { technical_classification?: string; reason?: string; auto?: boolean };
+    }) => api.projects.classify(id, data).then((r) => r.data),
+    onSuccess: (_, { id }) => {
+      toast.success("Project classification updated");
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+  });
+}
+
+export function useRemoveProjectFromInventory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
+      api.projects.removeFromInventory(id, reason).then((r) => r.data),
+    onSuccess: (res, { id }) => {
+      toast.success(res.message || "Removed from Command Center inventory");
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["github-discoveries"] });
+    },
+  });
+}
+
+export function useRestoreProjectToInventory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.projects.restoreToInventory(id).then((r) => r.data),
+    onSuccess: (res, id) => {
+      toast.success(res.message || "Restored to active inventory");
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["github-discoveries"] });
+    },
+  });
+}
+
+export function useToggleAutomationExclusion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, exclude }: { id: string; exclude: boolean }) =>
+      (exclude
+        ? api.projects.excludeAutomation(id)
+        : api.projects.includeAutomation(id)
+      ).then((r) => r.data),
+    onSuccess: (_, { id, exclude }) => {
+      toast.success(
+        exclude
+          ? "Excluded from AI Automation (kept visible in inventory)"
+          : "Re-included in AI Automation"
+      );
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["agent-tasks"] });
+      queryClient.invalidateQueries({ queryKey: ["agent-overview"] });
+    },
+  });
+}
+
+export function useGitHubDiscoverySummary() {
+  return useQuery({
+    queryKey: ["github-discoveries", "summary"],
+    queryFn: async () => (await api.github.discoveries.summary()).data,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useReviewDiscovery() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: number; action: "confirm" | "reject" }) =>
+      (action === "confirm"
+        ? api.github.discoveries.confirm(id)
+        : api.github.discoveries.reject(id)
+      ).then((r) => r.data),
+    onSuccess: (_, { action }) => {
+      toast.success(
+        action === "confirm" ? "Discovery confirmed" : "Discovery dismissed"
+      );
+      queryClient.invalidateQueries({ queryKey: ["github-discoveries"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+  });
+}
+
+export function useReanalyseDiscoveries() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.github.discoveries.reanalyse().then((r) => r.data),
+    onSuccess: (res) => {
+      toast.success(
+        `Verified providers & account identities across ${res.repositories_analysed} repos`
+      );
+      queryClient.invalidateQueries({ queryKey: ["github-discoveries"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["provider-accounts"] });
+    },
+  });
+}

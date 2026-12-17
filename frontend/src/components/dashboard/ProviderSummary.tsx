@@ -34,9 +34,17 @@ export function ProviderSummaryWidget() {
                 <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
               )}
             </div>
-            <p className="text-lg font-bold text-zinc-100 tabular-nums">{s.project_count}</p>
+            <p className="text-lg font-bold text-zinc-100 tabular-nums">
+              {s.resource_count ?? s.project_count}
+              <span className="text-xs font-normal text-zinc-500 ml-1.5">
+                ({s.project_count} unique project{s.project_count !== 1 ? "s" : ""})
+              </span>
+            </p>
             <p className="text-xs text-zinc-500">
               {s.account_count} account{s.account_count !== 1 ? "s" : ""}
+              {s.deployment_records_count !== undefined && s.deployment_records_count > 0 && (
+                <span> · {s.deployment_records_count} deploy{s.deployment_records_count !== 1 ? "s" : ""}</span>
+              )}
               {s.failed_accounts > 0 && (
                 <span className="text-red-400 ml-1">({s.failed_accounts} failed)</span>
               )}

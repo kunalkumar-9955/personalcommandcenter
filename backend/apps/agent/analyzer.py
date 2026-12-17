@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from django.contrib.auth.models import User
 
@@ -24,6 +25,25 @@ from apps.deployments.models import ProviderAccount, Deployment, DeploymentProvi
 from .models import AgentTask, AgentTaskType, AgentTaskStatus
 
 logger = logging.getLogger(__name__)
+
+import base64
+import requests
+
+PREFERRED_VERCEL_EMAIL = "kunalkr42011@gmail.com"
+
+
+def _select_preferred_provider_account(provider: str) -> Optional[ProviderAccount]:
+    """Select active ProviderAccount for a provider, preferring kunalkr42011@gmail.com for Vercel."""
+    qs = ProviderAccount.objects.filter(provider=provider, is_active=True, status="active")
+    if provider == DeploymentProvider.VERCEL:
+        preferred = qs.filter(account_email__iexact=PREFERRED_VERCEL_EMAIL).first()
+        if preferred:
+            return preferred
+        with_projects = qs.order_by("-last_sync_projects_count", "account_email").first()
+        if with_projects:
+            return with_projects
+    return qs.first()
+
 
 # Sensitive patterns that should never be pushed to a repository
 SECRET_PATTERNS = [
@@ -69,6 +89,23 @@ class ProjectAnalyzer:
 
     def run_full_analysis(self) -> AgentTask:
         """Run complete analysis and return an updated or newly created AgentTask."""
+        # Permanent Cancellation / Exclusion / Removal Guard before mutating or analyzing anything
+        excluded_task = (
+            AgentTask.objects.filter(project=self.project)
+            .filter(Q(is_excluded=True) | Q(status=AgentTaskStatus.CANCELLED))
+            .order_by("-updated_at")
+            .first()
+        )
+        if excluded_task:
+            return excluded_task
+        if self.project.is_automation_excluded or self.project.is_removed_from_inventory:
+            existing = AgentTask.objects.filter(project=self.project).order_by("-updated_at").first()
+            if existing:
+                return existing
+            raise ValueError(
+                f"Project '{self.project.friendly_name}' is excluded from AI automation or removed from inventory."
+            )
+
         architecture = self.detect_architecture()
         git_plan = self.inspect_git_and_github()
         secrets_scan = self.scan_for_secrets()
@@ -140,9 +177,210 @@ class ProjectAnalyzer:
     # 1. Architecture & Framework Detection
     # ──────────────────────────────────────────────────────────────────────────
 
+    def _detect_architecture_from_github(self) -> Optional[Dict[str, Any]]:
+        """
+        Inspect a remote GitHub repository when no accessible local path exists,
+        enabling 1-click Deploy for GitHub-only projects directly to Vercel/Render/Netlify.
+        """
+        repo = self.project.github_repositories.filter(is_active=True).first()
+        if not repo:
+            return None
+
+        gh = GitHubUserIntegration.objects.filter(is_active=True).first()
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "ProjectCommandCenter/2.0"}
+        if gh and gh.get_access_token():
+            headers["Authorization"] = f"Bearer {gh.get_access_token()}"
+
+        def _gh_json(path: str):
+            try:
+                r = requests.get(f"https://api.github.com/repos/{repo.full_name}{path}", headers=headers, timeout=10)
+                return r.json() if r.status_code == 200 else None
+            except Exception:
+                return None
+
+        def _gh_text(path: str) -> str:
+            data = _gh_json(f"/contents/{path}")
+            if isinstance(data, dict) and data.get("content"):
+                try:
+                    return base64.b64decode(data["content"]).decode("utf-8", errors="ignore")
+                except Exception:
+                    return ""
+            return ""
+
+        root_items = _gh_json("/contents")
+        if not isinstance(root_items, list):
+            root_items = []
+
+        files_by_name = {
+            (item.get("name") or "").lower(): item.get("path") or ""
+            for item in root_items
+            if item.get("type") == "file"
+        }
+        dirs_by_name = {
+            (item.get("name") or "").lower(): item.get("path") or ""
+            for item in root_items
+            if item.get("type") == "dir"
+        }
+
+        framework = "static_html"
+        project_type = "frontend"
+        languages = [repo.primary_language] if repo.primary_language else []
+        build_cmd = ""
+        start_cmd = ""
+        output_dir = "."
+        is_deployable_web = True
+        reason = f"Detected deployable GitHub repository ({repo.full_name})."
+        is_fullstack = False
+        fe_details: Dict[str, Any] = {}
+        be_details: Dict[str, Any] = {}
+
+        if "androidmanifest.xml" in files_by_name or (
+            "pubspec.yaml" in files_by_name and "web" not in dirs_by_name
+        ):
+            return {
+                "framework": "mobile",
+                "project_type": "mobile",
+                "detected_languages": languages,
+                "build_command": "",
+                "start_command": "",
+                "output_directory": "",
+                "detected_env_vars": [],
+                "database_required": False,
+                "database_type": "",
+                "is_deployable_web": False,
+                "deployability_reason": "Mobile app repository — web deployment not applicable.",
+                "is_fullstack_separate": False,
+                "frontend_details": {},
+                "backend_details": {},
+                "api_architecture": "Mobile Native",
+                "auth_mechanism": "None",
+                "database_details": {},
+                "env_inventory": [],
+                "external_services": [],
+            }
+
+        # Check monorepo frontend/backend split
+        fe_dir = next((dirs_by_name[k] for k in ("frontend", "client", "web", "app") if k in dirs_by_name), None)
+        be_dir = next((dirs_by_name[k] for k in ("backend", "server", "api") if k in dirs_by_name), None)
+
+        pkg_text = _gh_text("package.json")
+        if not pkg_text and fe_dir:
+            pkg_text = _gh_text(f"{fe_dir}/package.json")
+            if pkg_text:
+                fe_details["root_directory"] = fe_dir
+
+        req_text = _gh_text("requirements.txt") or _gh_text("pyproject.toml")
+        if not req_text and be_dir:
+            req_text = _gh_text(f"{be_dir}/requirements.txt")
+            if req_text:
+                be_details["root_directory"] = be_dir
+
+        if pkg_text:
+            pkg_lower = pkg_text.lower()
+            if '"next"' in pkg_lower:
+                framework = "nextjs"
+                build_cmd = "npm run build"
+                output_dir = ".next"
+            elif '"vite"' in pkg_lower:
+                framework = "vite"
+                build_cmd = "npm run build"
+                output_dir = "dist"
+            elif '"react-scripts"' in pkg_lower or '"react"' in pkg_lower:
+                framework = "react"
+                build_cmd = "npm run build"
+                output_dir = "build" if "react-scripts" in pkg_lower else "dist"
+            elif '"vue"' in pkg_lower:
+                framework = "vue"
+                build_cmd = "npm run build"
+                output_dir = "dist"
+            elif '"svelte"' in pkg_lower:
+                framework = "svelte"
+                build_cmd = "npm run build"
+                output_dir = "dist"
+            elif '"express"' in pkg_lower and not fe_dir:
+                framework = "express"
+                project_type = "backend"
+            else:
+                framework = "react"
+                build_cmd = "npm run build"
+                output_dir = "dist"
+            reason = f"Remote GitHub repo uses {framework.title()} — ready to deploy on Vercel."
+        elif "index.html" in files_by_name:
+            framework = "static_html"
+            output_dir = "."
+            reason = "Static HTML/JS GitHub repository ready for Vercel deployment."
+        elif req_text or "manage.py" in files_by_name:
+            req_lower = req_text.lower()
+            if "django" in req_lower or "manage.py" in files_by_name:
+                framework = "django"
+            elif "fastapi" in req_lower:
+                framework = "fastapi"
+            elif "flask" in req_lower:
+                framework = "flask"
+            else:
+                framework = "python_generic"
+            project_type = "backend"
+            reason = f"Remote GitHub Python ({framework}) repository ready for deployment."
+        elif fe_dir:
+            framework = "react"
+            fe_details["root_directory"] = fe_dir
+            build_cmd = "npm run build"
+            output_dir = "dist"
+            reason = f"Frontend directory '{fe_dir}/' ready for Vercel deployment."
+        elif (repo.primary_language or "").lower() in ("", "markdown") and not files_by_name.get("index.html"):
+            has_any_code = any(
+                fn.endswith((".js", ".jsx", ".ts", ".tsx", ".html", ".py"))
+                for fn in files_by_name
+            )
+            if not has_any_code:
+                is_deployable_web = False
+                framework = "documentation"
+                project_type = "other"
+                reason = "Documentation/notes repository without deployable web code."
+
+        if fe_details and not fe_details.get("framework"):
+            fe_details.update(
+                {
+                    "framework": framework,
+                    "build_command": build_cmd,
+                    "output_directory": output_dir,
+                    "languages": languages,
+                }
+            )
+        if be_details and not be_details.get("framework"):
+            be_details.update({"framework": "python_generic", "languages": ["Python"]})
+        if fe_dir and be_dir and pkg_text and req_text:
+            is_fullstack = True
+            project_type = "fullstack"
+
+        return {
+            "framework": framework,
+            "project_type": project_type,
+            "detected_languages": languages,
+            "build_command": build_cmd,
+            "start_command": start_cmd,
+            "output_directory": output_dir,
+            "detected_env_vars": [],
+            "database_required": False,
+            "database_type": "",
+            "is_deployable_web": is_deployable_web,
+            "deployability_reason": reason,
+            "is_fullstack_separate": is_fullstack,
+            "frontend_details": fe_details,
+            "backend_details": be_details,
+            "api_architecture": "REST" if is_deployable_web else "None",
+            "auth_mechanism": "None",
+            "database_details": {},
+            "env_inventory": [],
+            "external_services": [],
+        }
+
     def detect_architecture(self) -> Dict[str, Any]:
-        """Inspect filesystem to classify project type, runtime, framework, build commands, and env vars."""
+        """Inspect filesystem (or remote GitHub repo when local path is absent) to classify project type and build settings."""
         if not self.local_path or not os.path.exists(self.local_path):
+            remote_arch = self._detect_architecture_from_github()
+            if remote_arch is not None:
+                return remote_arch
             return {
                 "framework": "unknown",
                 "project_type": "unknown",
@@ -154,7 +392,7 @@ class ProjectAnalyzer:
                 "database_required": False,
                 "database_type": "",
                 "is_deployable_web": False,
-                "deployability_reason": "Local directory not found on disk or not accessible.",
+                "deployability_reason": "Local directory and remote GitHub repository were not accessible.",
                 "is_fullstack_separate": False,
                 "frontend_details": {},
                 "backend_details": {},
@@ -983,10 +1221,10 @@ class ProjectAnalyzer:
                 "reason": architecture.get("deployability_reason", "Not a deployable web application."),
             }
 
-        user_accounts = list(ProviderAccount.objects.filter(is_active=True, status="active"))
-        vercel_acc = next((a for a in user_accounts if a.provider == DeploymentProvider.VERCEL), None)
-        netlify_acc = next((a for a in user_accounts if a.provider == DeploymentProvider.NETLIFY), None)
-        render_acc = next((a for a in user_accounts if a.provider == DeploymentProvider.RENDER), None)
+        vercel_acc = _select_preferred_provider_account(DeploymentProvider.VERCEL)
+        netlify_acc = _select_preferred_provider_account(DeploymentProvider.NETLIFY)
+        render_acc = _select_preferred_provider_account(DeploymentProvider.RENDER)
+        user_accounts = [a for a in (vercel_acc, netlify_acc, render_acc) if a is not None]
 
         is_multi_service = architecture.get("is_fullstack_separate", False)
         fe_details = architecture.get("frontend_details", {})
@@ -1065,7 +1303,7 @@ class ProjectAnalyzer:
         selected_account = None
         service_type = "web_service"
 
-        if framework in ["nextjs", "react", "vue", "static_html"]:
+        if framework in ["nextjs", "react", "vue", "svelte", "nuxt", "vite", "static_html"]:
             if vercel_acc:
                 selected_provider = "vercel"
                 selected_account = vercel_acc
@@ -1079,15 +1317,24 @@ class ProjectAnalyzer:
                 selected_account = render_acc
                 service_type = "static_site"
         elif framework in ["django", "flask", "fastapi", "express", "nestjs", "python_generic"]:
-            if render_acc:
+            if vercel_acc and framework in ["express", "python_generic"]:
+                selected_provider = "vercel"
+                selected_account = vercel_acc
+                service_type = "frontend"
+            elif render_acc:
                 selected_provider = "render"
                 selected_account = render_acc
                 service_type = "web_service"
 
-        if selected_provider == "none" and user_accounts:
-            selected_account = user_accounts[0]
-            selected_provider = selected_account.provider
-            service_type = "web_service" if selected_provider == "render" else "frontend"
+        if selected_provider == "none":
+            if vercel_acc:
+                selected_account = vercel_acc
+                selected_provider = "vercel"
+                service_type = "frontend"
+            elif user_accounts:
+                selected_account = user_accounts[0]
+                selected_provider = selected_account.provider
+                service_type = "web_service" if selected_provider == "render" else "frontend"
 
         operations = []
         if selected_provider != "none":

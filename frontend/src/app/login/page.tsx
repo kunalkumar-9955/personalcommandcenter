@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Command, Eye, EyeOff } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, extractApiError } from "@/lib/api";
 import { useAuthStore } from "@/store/useAuthStore";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import toast from "react-hot-toast";
 
 export default function LoginPage() {
@@ -32,30 +34,34 @@ export default function LoginPage() {
       login(res.data);
       router.push("/");
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: string } } };
-      toast.error(error?.response?.data?.error || "Invalid credentials");
+      toast.error(extractApiError(err, "Invalid credentials"));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4 relative">
+      <div className="fixed top-4 right-4">
+        <ThemeToggle variant="compact" />
+      </div>
       <div className="w-full max-w-sm">
-        {/* Logo */}
-        <div className="flex items-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center">
-            <Command className="w-5 h-5 text-white" />
+        <div className="flex items-center gap-3 mb-7">
+          <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shadow-sm">
+            <Command className="w-4 h-4 text-primary-foreground" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-zinc-100">Project Command Center</h1>
-            <p className="text-xs text-zinc-500">Personal project inventory dashboard</p>
+            <h1 className="text-base font-semibold text-foreground tracking-tight">
+              Project Command Center
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Unified project &amp; deployment workspace
+            </p>
           </div>
         </div>
 
-        {/* Login form */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-          <h2 className="text-lg font-semibold text-zinc-100 mb-6">Sign in</h2>
+        <div className="saas-card rounded-2xl p-6">
+          <h2 className="text-base font-semibold text-foreground mb-5">Sign in</h2>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input
@@ -79,8 +85,9 @@ export default function LoginPage() {
               />
               <button
                 type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
                 onClick={() => setShowPassword((s) => !s)}
-                className="absolute right-3 top-8 text-zinc-500 hover:text-zinc-300 transition-colors"
+                className="absolute right-3 top-7 text-muted-foreground hover:text-foreground transition-colors"
               >
                 {showPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -101,11 +108,11 @@ export default function LoginPage() {
           </form>
         </div>
 
-        <p className="text-xs text-zinc-600 text-center mt-4">
+        <p className="text-xs text-muted-foreground text-center mt-4">
           First time?{" "}
-          <a href="/setup" className="text-indigo-400 hover:text-indigo-300">
+          <Link href="/setup" className="text-primary hover:underline font-medium">
             Set up your account
-          </a>
+          </Link>
         </p>
       </div>
     </div>

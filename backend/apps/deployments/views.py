@@ -4,6 +4,7 @@ Deployment views — multi-account provider management.
 
 import importlib
 import logging
+import threading
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -19,7 +20,43 @@ from .serializers import (
     ProviderAccountUpdateSerializer,
     ProviderSummarySerializer,
 )
-from apps.sync.tasks import sync_provider_account
+from apps.sync.tasks import (
+    sync_provider_account,
+    run_provider_account_sync,
+    _is_celery_broker_available,
+)
+
+
+def _sync_and_rediscover(account_id: str):
+    """Sync newly added provider account and automatically re-match GitHub discoveries."""
+    from apps.sync.tasks import (
+        run_github_deployment_discovery_analysis,
+        _broadcast_stats_update,
+    )
+
+    run_provider_account_sync(account_id)
+    try:
+        run_github_deployment_discovery_analysis()
+    except Exception as exc:
+        logger.warning("Auto re-discovery after account connect failed: %s", exc)
+    _broadcast_stats_update()
+
+
+def _dispatch_account_sync(account_id: str):
+    """Dispatch an account sync + discovery re-match via Celery if available, else background thread."""
+    if _is_celery_broker_available():
+        sync_provider_account.delay(account_id)
+        threading.Thread(
+            target=_sync_and_rediscover,
+            args=(account_id,),
+            daemon=True,
+        ).start()
+    else:
+        threading.Thread(
+            target=_sync_and_rediscover,
+            args=(account_id,),
+            daemon=True,
+        ).start()
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +98,34 @@ def _fetch_account_identity(provider_name: str, token: str) -> dict:
                 timeout=15,
             )
             if r.ok:
-                data = r.json().get("user", {})
-                identity["account_id"] = data.get("uid", data.get("id", ""))
-                identity["account_email"] = data.get("email", "")
-                identity["account_name"] = data.get("name", data.get("username", ""))
+                data = r.json().get("user") or {}
+                identity["account_id"] = str(data.get("uid") or data.get("id") or "").strip()
+                identity["account_email"] = str(data.get("email") or "").strip()
+                identity["account_name"] = str(
+                    data.get("name") or data.get("username") or data.get("email") or ""
+                ).strip()
+                if data.get("defaultTeamId"):
+                    identity["team_id"] = str(data.get("defaultTeamId") or "").strip()
+
+            # Check accessible Vercel teams (essential when /v2/user is 403 on team tokens or user has team scope)
+            tr = requests.get(
+                "https://api.vercel.com/v2/teams",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=15,
+            )
+            if tr.ok:
+                teams = (tr.json() or {}).get("teams") or []
+                if isinstance(teams, list) and teams:
+                    first_team = teams[0]
+                    if not identity["team_id"]:
+                        identity["team_id"] = str(first_team.get("id") or "").strip()
+                    identity["team_name"] = str(
+                        first_team.get("name") or first_team.get("slug") or identity["team_id"]
+                    ).strip()
+                    if not identity["account_id"] and identity["team_id"]:
+                        identity["account_id"] = f"team_{identity['team_id']}"
+                    if not identity["account_name"]:
+                        identity["account_name"] = identity["team_name"] or "Vercel Team"
 
         elif provider_name == "netlify":
             import requests
@@ -74,10 +135,25 @@ def _fetch_account_identity(provider_name: str, token: str) -> dict:
                 timeout=15,
             )
             if r.ok:
-                data = r.json()
-                identity["account_id"] = data.get("id", "")
-                identity["account_email"] = data.get("email", "")
-                identity["account_name"] = data.get("full_name", "")
+                data = r.json() or {}
+                identity["account_id"] = str(data.get("id") or "").strip()
+                identity["account_email"] = str(data.get("email") or "").strip()
+                identity["account_name"] = str(
+                    data.get("full_name") or data.get("slug") or data.get("email") or ""
+                ).strip()
+            ar = requests.get(
+                "https://api.netlify.com/api/v1/accounts",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=15,
+            )
+            if ar.ok:
+                accs = ar.json()
+                if isinstance(accs, list) and accs:
+                    first_acc = accs[0] or {}
+                    identity["team_id"] = str(first_acc.get("id") or "").strip()
+                    identity["team_name"] = str(
+                        first_acc.get("name") or first_acc.get("slug") or ""
+                    ).strip()
 
         elif provider_name == "render":
             import requests
@@ -88,12 +164,17 @@ def _fetch_account_identity(provider_name: str, token: str) -> dict:
             )
             if r.ok:
                 data = r.json()
-                # Render returns a list of owners
+                # Render returns a list of owners (user or team workspace)
                 if isinstance(data, list) and data:
-                    owner = data[0].get("owner", data[0])
-                    identity["account_id"] = owner.get("id", "")
-                    identity["account_email"] = owner.get("email", "")
-                    identity["account_name"] = owner.get("name", "")
+                    owner = data[0].get("owner", data[0]) or {}
+                    oid = str(owner.get("id") or "").strip()
+                    oname = str(owner.get("name") or owner.get("email") or "").strip()
+                    identity["account_id"] = oid
+                    identity["account_email"] = str(owner.get("email") or "").strip()
+                    identity["account_name"] = oname
+                    if oid.startswith("tea-") or owner.get("type") == "team":
+                        identity["team_id"] = oid
+                        identity["team_name"] = oname
 
     except Exception as e:
         logger.warning(f"Could not fetch account identity for {provider_name}: {e}")
@@ -167,29 +248,40 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # 2. Fetch account identity
+        # 2. Fetch account identity (guaranteed non-null string fields)
         identity = _fetch_account_identity(provider, token)
+        safe_account_id = str(identity.get("account_id") or "")[:255]
+        safe_email = str(identity.get("account_email") or "")[:254]
+        safe_name = str(identity.get("account_name") or "")[:255]
+        safe_team_id = str(identity.get("team_id") or "")[:255]
+        safe_team_name = str(identity.get("team_name") or "")[:255]
 
         # 3. Check for duplicate account by provider-account-id
-        if identity["account_id"]:
+        if safe_account_id:
             existing = ProviderAccount.objects.filter(
                 user=request.user,
                 provider=provider,
-                account_id=identity["account_id"],
+                account_id=safe_account_id,
             ).first()
             if existing:
                 # Re-activate if it was soft-deleted
                 existing.is_active = True
                 existing.status = ProviderAccount.AccountStatus.ACTIVE
                 existing.set_api_token(token)
-                existing.account_email = identity["account_email"]
-                existing.account_name = identity["account_name"]
+                if safe_email:
+                    existing.account_email = safe_email
+                if safe_name:
+                    existing.account_name = safe_name
+                if safe_team_id:
+                    existing.team_id = safe_team_id
+                if safe_team_name:
+                    existing.team_name = safe_team_name
                 if label:
                     existing.account_label = label
                 existing.last_verified_at = timezone.now()
                 existing.last_error = ""
                 existing.save()
-                sync_provider_account.delay(str(existing.id))
+                _dispatch_account_sync(str(existing.id))
                 return Response(
                     ProviderAccountSerializer(existing).data,
                     status=status.HTTP_200_OK,
@@ -200,11 +292,11 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
             user=request.user,
             provider=provider,
             account_label=label,
-            account_id=identity["account_id"],
-            account_email=identity["account_email"],
-            account_name=identity["account_name"],
-            team_id=identity.get("team_id", ""),
-            team_name=identity.get("team_name", ""),
+            account_id=safe_account_id,
+            account_email=safe_email,
+            account_name=safe_name,
+            team_id=safe_team_id,
+            team_name=safe_team_name,
             status=ProviderAccount.AccountStatus.ACTIVE,
             last_verified_at=timezone.now(),
         )
@@ -212,7 +304,7 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
         account.save()
 
         # 5. Trigger initial sync for this account
-        sync_provider_account.delay(str(account.id))
+        _dispatch_account_sync(str(account.id))
 
         return Response(
             ProviderAccountSerializer(account).data,
@@ -256,15 +348,40 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def sync(self, request, pk=None):
-        """Trigger a sync for this specific account."""
+        """
+        Execute a sync for this specific account immediately and return
+        verified discovery, persistence, and error results.
+        """
         account = self.get_object()
-        task = sync_provider_account.delay(str(account.id))
+        outcome = run_provider_account_sync(str(account.id))
+        account.refresh_from_db()
+        serialized_account = ProviderAccountSerializer(account).data
+
+        if not outcome.get("ok"):
+            return Response(
+                {
+                    "error": outcome.get("error") or f"Sync failed for {account.display_name}",
+                    "sync_status": outcome.get("sync_status", "failed"),
+                    "account": serialized_account,
+                    "result": outcome.get("result", {}),
+                },
+                status=outcome.get("status_code", status.HTTP_502_BAD_GATEWAY),
+            )
+
+        res = outcome.get("result", {})
         return Response(
             {
-                "message": f"Sync started for {account.display_name}",
-                "task_id": task.id,
+                "message": (
+                    f"Synced {account.display_name}: "
+                    f"{res.get('projects_discovered', 0)} projects, "
+                    f"{res.get('deployments_discovered', 0)} deployments discovered"
+                ),
+                "sync_status": outcome.get("sync_status", "success"),
+                "warnings": outcome.get("warnings", []),
+                "account": serialized_account,
+                "result": res,
             },
-            status=status.HTTP_202_ACCEPTED,
+            status=status.HTTP_200_OK,
         )
 
     @action(detail=True, methods=["patch"])
@@ -294,6 +411,7 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
             )
             active = accounts.filter(is_active=True)
             failed = active.filter(status=ProviderAccount.AccountStatus.AUTH_FAILED)
+            from .models import DeploymentRecord
             project_count = (
                 Deployment.objects.filter(
                     provider_account__in=active,
@@ -303,6 +421,13 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
                 .distinct()
                 .count()
             )
+            resource_count = Deployment.objects.filter(
+                provider_account__in=active,
+                is_active=True,
+            ).count()
+            deployment_records_count = DeploymentRecord.objects.filter(
+                provider_account__in=active,
+            ).count()
             results.append({
                 "provider": provider_choice,
                 "account_count": active.count(),
@@ -311,6 +436,8 @@ class ProviderAccountViewSet(viewsets.ModelViewSet):
                 ).count(),
                 "failed_accounts": failed.count(),
                 "project_count": project_count,
+                "resource_count": resource_count,
+                "deployment_records_count": deployment_records_count,
             })
 
         return Response(results)
@@ -411,7 +538,7 @@ class ProviderCredentialViewSet(viewsets.ModelViewSet):
         account.set_api_token(api_token)
         account.save()
 
-        sync_provider_account.delay(str(account.id))
+        _dispatch_account_sync(str(account.id))
 
         return Response(
             ProviderCredentialSerializer(credential).data,
@@ -439,8 +566,11 @@ class ProviderCredentialViewSet(viewsets.ModelViewSet):
     def sync(self, request, pk=None):
         credential = self.get_object()
         from apps.sync.tasks import sync_single_provider
-        task = sync_single_provider.delay(credential.provider)
-        return Response({"message": f"Sync started for {credential.provider}", "task_id": task.id})
+        if _is_celery_broker_available():
+            task = sync_single_provider.delay(credential.provider)
+            return Response({"message": f"Sync started for {credential.provider}", "task_id": task.id})
+        sync_single_provider(credential.provider)
+        return Response({"message": f"Sync completed for {credential.provider}"})
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()

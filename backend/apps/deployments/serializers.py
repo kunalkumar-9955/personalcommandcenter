@@ -8,6 +8,8 @@ class ProviderAccountSerializer(serializers.ModelSerializer):
     display_name = serializers.ReadOnlyField()
     is_healthy = serializers.ReadOnlyField()
     deployment_count = serializers.SerializerMethodField()
+    frontend_deployment_count = serializers.SerializerMethodField()
+    backend_deployment_count = serializers.SerializerMethodField()
 
     class Meta:
         model = ProviderAccount
@@ -21,27 +23,42 @@ class ProviderAccountSerializer(serializers.ModelSerializer):
             "team_id",
             "team_name",
             "status",
+            "sync_status",
             "is_active",
             "is_healthy",
             "display_name",
             "last_verified_at",
             "last_sync_at",
             "last_successful_sync_at",
+            "last_sync_projects_count",
+            "last_sync_deployments_count",
+            "last_sync_summary",
+            "last_sync_error",
             "last_error",
             "retry_count",
             "deployment_count",
+            "frontend_deployment_count",
+            "backend_deployment_count",
             "created_at",
             "updated_at",
         ]
         read_only_fields = [
             "account_id", "account_email", "account_name",
-            "team_id", "team_name", "status",
+            "team_id", "team_name", "status", "sync_status",
             "last_verified_at", "last_sync_at", "last_successful_sync_at",
+            "last_sync_projects_count", "last_sync_deployments_count",
+            "last_sync_summary", "last_sync_error",
             "last_error", "retry_count",
         ]
 
     def get_deployment_count(self, obj):
         return obj.deployments.filter(is_active=True).count()
+
+    def get_frontend_deployment_count(self, obj):
+        return obj.deployments.filter(is_active=True, deployment_type="frontend").count()
+
+    def get_backend_deployment_count(self, obj):
+        return obj.deployments.filter(is_active=True, deployment_type="backend").count()
 
 
 class ProviderAccountCreateSerializer(serializers.Serializer):
@@ -52,9 +69,14 @@ class ProviderAccountCreateSerializer(serializers.Serializer):
     account_label = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate_api_token(self, value):
-        if not value.strip():
+        cleaned = value.strip()
+        if cleaned.lower().startswith("bearer "):
+            cleaned = cleaned[7:].strip()
+        if not cleaned:
             raise serializers.ValidationError("API token cannot be empty.")
-        return value.strip()
+        if len(cleaned) < 10:
+            raise serializers.ValidationError("API token looks too short.")
+        return cleaned
 
 
 class ProviderAccountUpdateSerializer(serializers.ModelSerializer):
@@ -79,6 +101,8 @@ class DeploymentSerializer(serializers.ModelSerializer):
             "provider_account_display",
             "provider_project_id",
             "provider_project_name",
+            "provider_deployment_id",
+            "deployment_type",
             "production_url",
             "production_domain",
             "status",

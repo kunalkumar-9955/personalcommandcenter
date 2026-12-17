@@ -1,9 +1,9 @@
 import { forwardRef, ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "secondary" | "ghost" | "outline" | "destructive" | "link";
-  size?: "sm" | "md" | "lg" | "icon";
+  size?: "xs" | "sm" | "md" | "lg" | "icon";
   loading?: boolean;
 }
 
@@ -20,34 +20,35 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref
   ) => {
-    const variants = {
+    const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
       default:
-        "bg-indigo-600 text-white hover:bg-indigo-500 active:bg-indigo-700",
+        "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:bg-primary/80 border border-primary/20",
       secondary:
-        "bg-zinc-700 text-zinc-100 hover:bg-zinc-600 active:bg-zinc-800",
+        "bg-secondary text-secondary-foreground border border-border hover:bg-accent active:bg-accent/80",
       ghost:
-        "bg-transparent text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100",
+        "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
       outline:
-        "border border-zinc-700 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100",
+        "bg-transparent border border-border text-foreground hover:bg-accent hover:border-muted-foreground/40",
       destructive:
-        "bg-red-600 text-white hover:bg-red-500 active:bg-red-700",
-      link: "text-indigo-400 underline-offset-4 hover:underline bg-transparent",
+        "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:bg-destructive/80",
+      link: "text-primary underline-offset-4 hover:underline bg-transparent p-0 h-auto",
     };
 
-    const sizes = {
-      sm: "text-xs px-2.5 py-1.5 h-7",
-      md: "text-sm px-4 py-2 h-9",
-      lg: "text-base px-6 py-2.5 h-11",
-      icon: "h-9 w-9 p-0",
+    const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {
+      xs: "text-[11px] px-2 py-1 h-6 rounded-md gap-1",
+      sm: "text-xs px-2.5 py-1.5 h-7 rounded-md gap-1.5",
+      md: "text-xs sm:text-sm px-3.5 py-2 h-8 sm:h-9 rounded-lg gap-2",
+      lg: "text-sm px-5 py-2.5 h-10 rounded-lg gap-2",
+      icon: "h-8 w-8 p-0 rounded-lg",
     };
 
     return (
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900",
-          "disabled:opacity-50 disabled:cursor-not-allowed",
+          "inline-flex items-center justify-center font-medium transition-colors whitespace-nowrap select-none",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "disabled:opacity-50 disabled:pointer-events-none",
           variants[variant],
           sizes[size],
           className
@@ -57,9 +58,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       >
         {loading && (
           <svg
-            className="animate-spin -ml-1 h-4 w-4"
+            className="animate-spin -ml-0.5 h-3.5 w-3.5 flex-shrink-0"
             fill="none"
             viewBox="0 0 24 24"
+            aria-hidden="true"
           >
             <circle
               className="opacity-25"

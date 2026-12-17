@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { useAuthStore } from "@/store/useAuthStore";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 
@@ -49,15 +50,16 @@ export default function SetupPage() {
     }
   }, [isAuthenticated]);
 
-  // Detect whether a user already exists by attempting a probe
+  // Detect whether a user already exists without mutating database state
   useEffect(() => {
-    api.auth.register({ username: "__probe__", password: "__probe__" })
-      .catch((err: unknown) => {
-        const e = err as { response?: { status?: number; data?: { error?: string } } };
-        // 403 = "Registration is disabled" = user already exists
-        if (e?.response?.status === 403) {
+    api.auth.status()
+      .then((res) => {
+        if (res.data?.has_user) {
           setIsExistingUser(true);
         }
+      })
+      .catch(() => {
+        // Ignore probe failures and leave registration form active
       });
   }, []);
 
@@ -100,8 +102,15 @@ export default function SetupPage() {
       const res = await api.github.oauthInit();
       window.location.href = res.data.authorize_url;
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast.error(e?.response?.data?.error || "Failed to initiate GitHub connection. Check credentials or use a Personal Access Token.");
+      const e = err as { response?: { data?: { error?: string; code?: string } } };
+      if (e?.response?.data?.code === "oauth_credentials_missing") {
+        toast.error("GitHub OAuth credentials not configured — use a Personal Access Token instead.", {
+          duration: 4000,
+        });
+        setShowGitHubPAT(true);
+      } else {
+        toast.error(e?.response?.data?.error || "Failed to initiate GitHub connection. Check credentials or use a Personal Access Token.");
+      }
     }
   };
 
@@ -162,39 +171,42 @@ export default function SetupPage() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4 relative">
+      <div className="fixed top-4 right-4">
+        <ThemeToggle variant="compact" />
+      </div>
       <div className="w-full max-w-lg">
         {/* Logo */}
-        <div className="flex items-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center">
-            <Command className="w-5 h-5 text-white" />
+        <div className="flex items-center gap-3 mb-7">
+          <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shadow-sm">
+            <Command className="w-4 h-4 text-primary-foreground" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-zinc-100">Project Command Center</h1>
-            <p className="text-xs text-zinc-500">Setup wizard</p>
+            <h1 className="text-base font-semibold text-foreground tracking-tight">Project Command Center</h1>
+            <p className="text-xs text-muted-foreground">Setup wizard</p>
           </div>
         </div>
 
         {/* Step progress */}
-        <div className="flex items-center gap-1 mb-8 overflow-x-auto pb-2">
+        <div className="flex items-center gap-1 mb-7 overflow-x-auto pb-2">
           {STEPS.map((s) => (
             <div key={s.id} className="flex items-center gap-1">
               <div className={cn(
-                "flex items-center gap-1.5 text-xs px-2 py-1 rounded-full whitespace-nowrap",
-                step === s.id ? "bg-indigo-600 text-white"
-                  : step > s.id ? "bg-emerald-500/20 text-emerald-400"
-                  : "bg-zinc-800 text-zinc-600"
+                "flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full whitespace-nowrap font-medium border",
+                step === s.id ? "bg-primary text-primary-foreground border-primary"
+                  : step > s.id ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                  : "bg-secondary text-muted-foreground border-border"
               )}>
                 {step > s.id ? <CheckCircle className="w-3 h-3" /> : <Circle className="w-3 h-3" />}
                 {s.title}
               </div>
-              {s.id < STEPS.length && <div className="w-4 h-px bg-zinc-800 flex-shrink-0" />}
+              {s.id < STEPS.length && <div className="w-4 h-px bg-border flex-shrink-0" />}
             </div>
           ))}
         </div>
 
         {/* Step content */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
+        <div className="saas-card rounded-2xl p-6">
 
           {/* Step 1 — Account (login or register) */}
           {step === 1 && (

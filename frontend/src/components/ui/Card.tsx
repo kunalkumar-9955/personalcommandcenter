@@ -2,38 +2,34 @@ import { HTMLAttributes, forwardRef } from "react";
 import { cn } from "@/lib/utils";
 
 interface CardProps extends HTMLAttributes<HTMLDivElement> {
-  variant?: "default" | "elevated" | "bordered";
+  variant?: "default" | "elevated" | "bordered" | "interactive";
 }
 
 export const Card = forwardRef<HTMLDivElement, CardProps>(
   ({ className, variant = "default", ...props }, ref) => {
-    const variants = {
-      default: "bg-zinc-900 border border-zinc-800",
-      elevated: "bg-zinc-800 border border-zinc-700 shadow-lg",
-      bordered: "bg-transparent border border-zinc-700",
+    const variants: Record<NonNullable<CardProps["variant"]>, string> = {
+      default: "saas-card",
+      elevated: "bg-secondary/60 border border-border shadow-md",
+      bordered: "bg-transparent border border-border",
+      interactive: "saas-card-interactive",
     };
 
     return (
       <div
         ref={ref}
-        className={cn(
-          "rounded-xl",
-          variants[variant],
-          className
-        )}
+        className={cn("rounded-xl", variants[variant], className)}
         {...props}
       />
     );
   }
 );
-
 Card.displayName = "Card";
 
 export const CardHeader = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn("flex items-center justify-between p-6 pb-0", className)}
+      className={cn("flex items-center justify-between px-5 py-4 border-b border-border/70", className)}
       {...props}
     />
   )
@@ -42,7 +38,7 @@ CardHeader.displayName = "CardHeader";
 
 export const CardContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("p-6", className)} {...props} />
+    <div ref={ref} className={cn("p-5", className)} {...props} />
   )
 );
 CardContent.displayName = "CardContent";
@@ -51,10 +47,7 @@ export const CardFooter = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEleme
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn(
-        "flex items-center p-6 pt-0 gap-2",
-        className
-      )}
+      className={cn("flex items-center px-5 py-3.5 border-t border-border/70 gap-2", className)}
       {...props}
     />
   )
@@ -65,9 +58,21 @@ export const CardTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadi
   ({ className, ...props }, ref) => (
     <h3
       ref={ref}
-      className={cn("text-base font-semibold text-zinc-100", className)}
+      className={cn("text-sm font-semibold text-foreground tracking-tight", className)}
       {...props}
     />
   )
 );
 CardTitle.displayName = "CardTitle";
+
+export const CardDescription = forwardRef<
+  HTMLParagraphElement,
+  HTMLAttributes<HTMLParagraphElement>
+>(({ className, ...props }, ref) => (
+  <p
+    ref={ref}
+    className={cn("text-xs text-muted-foreground", className)}
+    {...props}
+  />
+));
+CardDescription.displayName = "CardDescription";

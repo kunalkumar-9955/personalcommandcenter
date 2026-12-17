@@ -4,6 +4,8 @@ GitHub integration views.
 
 import secrets
 import logging
+import threading
+import requests as http_requests
 from django.utils import timezone
 from django.core.cache import cache
 from django.conf import settings as django_settings
@@ -21,13 +23,23 @@ from .serializers import (
     ProjectRepositoryMappingSerializer,
     GitHubIntegrationSerializer,
 )
-from .client import GitHubOAuthClient
+from .client import GitHubClient, GitHubOAuthClient
 from apps.sync.tasks import sync_github_repositories
 
 logger = logging.getLogger(__name__)
 
 OAUTH_STATE_CACHE_TTL = 600  # 10 minutes
 FRONTEND_URL = getattr(django_settings, "FRONTEND_URL", "http://localhost:3000")
+
+
+def _trigger_github_sync():
+    """Queue GitHub discovery sync via Celery if available, otherwise run in a background thread."""
+    from apps.sync.tasks import _is_celery_broker_available, run_github_discovery_sync
+    if _is_celery_broker_available():
+        sync_github_repositories.delay()
+        return "async"
+    threading.Thread(target=run_github_discovery_sync, daemon=True).start()
+    return "direct"
 
 
 class GitHubOAuthInitView(APIView):
@@ -41,13 +53,22 @@ class GitHubOAuthInitView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        client = GitHubOAuthClient()
+        if not client.is_configured():
+            return Response(
+                {
+                    "error": "GitHub OAuth credentials not configured in backend/.env. Use a Personal Access Token instead.",
+                    "code": "oauth_credentials_missing",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         state = secrets.token_urlsafe(32)
         # Store state → user_id mapping so callback can verify
         cache.set(f"github_oauth_state:{state}", request.user.id, OAUTH_STATE_CACHE_TTL)
         # Also keep the old key for backwards-compat
         cache.set(f"github_oauth_state_{request.user.id}", state, OAUTH_STATE_CACHE_TTL)
 
-        client = GitHubOAuthClient()
         authorize_url = client.get_authorize_url(state)
         return Response({"authorize_url": authorize_url})
 
@@ -128,11 +149,79 @@ class GitHubOAuthCallbackView(APIView):
         logger.info(f"GitHub connected: {gh_user['login']} for user {user.username}")
 
         # Trigger initial repository sync immediately
-        sync_github_repositories.delay()
+        _trigger_github_sync()
 
         # Redirect to frontend settings page with success signal
         return redirect(
             f"{FRONTEND_URL}/settings?github_connected=1&username={gh_user['login']}"
+        )
+
+
+class GitHubConnectPATView(APIView):
+    """Connect GitHub using a Personal Access Token (PAT) without requiring an OAuth app."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        token = (request.data.get("token") or "").strip()
+        if not token:
+            return Response(
+                {"error": "Personal Access Token is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        gh_client = GitHubClient(token)
+        gh_user = gh_client.get_authenticated_user()
+        if not gh_user:
+            return Response(
+                {"error": "Invalid or expired GitHub Personal Access Token"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        scopes = ""
+        try:
+            resp = http_requests.get(
+                "https://api.github.com/user",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                timeout=10,
+            )
+            scopes = resp.headers.get("X-OAuth-Scopes", "")
+        except http_requests.RequestException:
+            pass
+
+        now = timezone.now()
+        integration, _ = GitHubUserIntegration.objects.update_or_create(
+            user=request.user,
+            defaults={
+                "github_user_id": gh_user["id"],
+                "github_username": gh_user["login"],
+                "github_display_name": gh_user.get("name") or gh_user["login"],
+                "github_email": gh_user.get("email") or "",
+                "github_avatar_url": gh_user.get("avatar_url") or "",
+                "token_scopes": scopes,
+                "is_active": True,
+                "token_valid": True,
+                "last_used_at": now,
+                "last_validated_at": now,
+            },
+        )
+        integration.set_access_token(token)
+        integration.save()
+
+        logger.info(f"GitHub connected via PAT: {gh_user['login']} for user {request.user.username}")
+        _trigger_github_sync()
+
+        return Response(
+            {
+                "connected": True,
+                "username": gh_user["login"],
+                "display_name": integration.github_display_name,
+                "scopes": scopes,
+                "message": f"GitHub connected as @{gh_user['login']}!",
+            }
         )
 
 
@@ -142,19 +231,28 @@ class GitHubIntegrationStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        oauth_configured = GitHubOAuthClient().is_configured()
         try:
             integration = request.user.github_integration
             return Response(
                 {
                     "connected": integration.is_active,
+                    "oauth_configured": oauth_configured,
                     "username": integration.github_username,
+                    "display_name": integration.github_display_name or integration.github_username,
                     "avatar_url": integration.github_avatar_url,
                     "scopes": integration.token_scopes,
                     "last_used_at": integration.last_used_at,
+                    "last_validated_at": integration.last_validated_at,
                 }
             )
         except GitHubUserIntegration.DoesNotExist:
-            return Response({"connected": False})
+            return Response(
+                {
+                    "connected": False,
+                    "oauth_configured": oauth_configured,
+                }
+            )
 
     def delete(self, request):
         """Disconnect GitHub integration."""

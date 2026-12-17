@@ -1,192 +1,208 @@
 "use client";
 
-import { RefreshCw, CheckCircle, AlertCircle, Clock, Wifi, WifiOff } from "lucide-react";
+import Link from "next/link";
+import {
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  WifiOff,
+  Search,
+  Menu,
+} from "lucide-react";
 import { useSyncStatus, useSyncAll } from "@/hooks/useSyncStatus";
-import { formatRelativeTime } from "@/lib/utils";
-import { cn } from "@/lib/utils";
+import { formatRelativeTime, cn } from "@/lib/utils";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { Button } from "@/components/ui/Button";
 
-export function SyncBar() {
+interface SyncBarProps {
+  onOpenSearch: () => void;
+  onOpenMobileMenu: () => void;
+}
+
+export function SyncBar({ onOpenSearch, onOpenMobileMenu }: SyncBarProps) {
   const { data: syncStatus, isLoading } = useSyncStatus();
   const syncAll = useSyncAll();
 
   const isSyncing = syncStatus?.is_syncing || syncAll.isPending;
+  const lastSync =
+    syncStatus?.last_local_scan ||
+    syncStatus?.last_github_sync ||
+    syncStatus?.last_vercel_sync ||
+    syncStatus?.last_render_sync ||
+    syncStatus?.last_netlify_sync;
 
   return (
-    <div className="bg-zinc-950 border-b border-zinc-800 px-5 py-1.5 flex items-center gap-5 text-xs overflow-x-auto">
-      {/* Overall sync status */}
-      <div className="flex items-center gap-1.5 flex-shrink-0">
-        {isSyncing ? (
-          <>
-            <RefreshCw className="w-3 h-3 text-indigo-400 animate-spin" />
-            <span className="text-indigo-400">Syncing…</span>
-          </>
-        ) : syncStatus?.last_local_scan || syncStatus?.last_github_sync ? (
-          <>
-            <CheckCircle className="w-3 h-3 text-emerald-500" />
-            <span className="text-zinc-400">
-              Last synced:{" "}
-              <span className="text-zinc-300">
-                {formatRelativeTime(
-                  syncStatus.last_local_scan || syncStatus.last_github_sync
-                )}
-              </span>
-            </span>
-          </>
-        ) : (
-          <>
-            <AlertCircle className="w-3 h-3 text-amber-500" />
-            <span className="text-zinc-500">Never synced</span>
-          </>
-        )}
+    <header className="h-14 sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-border px-4 sm:px-6 flex items-center justify-between gap-3">
+      {/* Left: mobile menu + global search trigger */}
+      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className={cn(
+            "flex items-center justify-between gap-3 w-full max-w-sm px-3 py-1.5 h-8 rounded-lg",
+            "bg-background border border-border text-xs text-muted-foreground",
+            "hover:border-muted-foreground/40 hover:text-foreground transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          )}
+        >
+          <span className="flex items-center gap-2 truncate">
+            <Search className="w-3.5 h-3.5 flex-shrink-0" />
+            <span className="truncate">Search projects, repos, accounts, tech...</span>
+          </span>
+          <kbd className="hidden sm:inline-flex items-center text-[10px] font-mono px-1.5 py-0.5 rounded bg-secondary border border-border text-muted-foreground flex-shrink-0">
+            Ctrl K
+          </kbd>
+        </button>
       </div>
 
-      <div className="h-3 w-px bg-zinc-800 flex-shrink-0" />
+      {/* Middle-right: compact provider health indicators */}
+      <div className="hidden xl:flex items-center gap-3 text-xs">
+        <ProviderPill
+          label="GitHub"
+          connected={syncStatus?.github_connected}
+          status={syncStatus?.github_status}
+          isLoading={isLoading}
+          href="/settings?section=github"
+        />
+        <MultiProviderPill
+          label="Vercel"
+          health={syncStatus?.provider_health?.vercel}
+          isLoading={isLoading}
+          href="/settings?section=vercel"
+        />
+        <MultiProviderPill
+          label="Render"
+          health={syncStatus?.provider_health?.render}
+          isLoading={isLoading}
+          href="/settings?section=render"
+        />
+        <MultiProviderPill
+          label="Netlify"
+          health={syncStatus?.provider_health?.netlify}
+          isLoading={isLoading}
+          href="/settings?section=netlify"
+        />
+      </div>
 
-      {/* GitHub */}
-      <ProviderStatus
-        label="GitHub"
-        lastSync={syncStatus?.last_github_sync}
-        connected={syncStatus?.github_connected}
-        status={syncStatus?.github_status}
-        isLoading={isLoading}
-      />
+      {/* Far right: last synced status + Sync Now + single ThemeToggle */}
+      <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+        <div className="hidden md:flex items-center gap-1.5 text-xs text-muted-foreground">
+          {isSyncing ? (
+            <>
+              <RefreshCw className="w-3.5 h-3.5 text-primary animate-spin" />
+              <span className="text-primary font-medium">Syncing…</span>
+            </>
+          ) : lastSync ? (
+            <>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Synced {formatRelativeTime(lastSync)}</span>
+            </>
+          ) : (
+            <>
+              <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+              <span>Not synced</span>
+            </>
+          )}
+        </div>
 
-      {/* Vercel */}
-      <ProviderStatusMulti
-        label="Vercel"
-        lastSync={syncStatus?.last_vercel_sync}
-        health={syncStatus?.provider_health?.vercel}
-        isLoading={isLoading}
-      />
-
-      {/* Netlify */}
-      <ProviderStatusMulti
-        label="Netlify"
-        lastSync={syncStatus?.last_netlify_sync}
-        health={syncStatus?.provider_health?.netlify}
-        isLoading={isLoading}
-      />
-
-      {/* Render */}
-      <ProviderStatusMulti
-        label="Render"
-        lastSync={syncStatus?.last_render_sync}
-        health={syncStatus?.provider_health?.render}
-        isLoading={isLoading}
-      />
-
-      <div className="ml-auto flex-shrink-0">
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           onClick={() => syncAll.mutate()}
           disabled={isSyncing}
-          className={cn(
-            "flex items-center gap-1.5 text-zinc-500 hover:text-zinc-300 transition-colors",
-            "disabled:opacity-50 disabled:cursor-not-allowed"
-          )}
+          className="h-8 gap-1.5"
         >
           <RefreshCw className={cn("w-3.5 h-3.5", isSyncing && "animate-spin")} />
           <span className="hidden sm:inline">{isSyncing ? "Syncing" : "Sync Now"}</span>
-        </button>
+        </Button>
+
+        <ThemeToggle variant="compact" />
       </div>
-    </div>
+    </header>
   );
 }
 
-function ProviderStatus({
+function ProviderPill({
   label,
-  lastSync,
   connected,
   status,
   isLoading,
+  href,
 }: {
   label: string;
-  lastSync: string | null | undefined;
   connected?: boolean;
   status?: string;
   isLoading?: boolean;
+  href: string;
 }) {
   if (isLoading) {
-    return <span className="text-zinc-700 flex-shrink-0">{label}: —</span>;
+    return <span className="text-[11px] text-muted-foreground">{label}</span>;
   }
 
-  if (status === "expired") {
-    return (
-      <span className="flex items-center gap-1 text-amber-400 flex-shrink-0">
-        <AlertCircle className="w-3 h-3" />
-        {label}: <span className="text-amber-300">Reconnect Required</span>
-      </span>
-    );
-  }
-
-  if (!connected) {
-    return (
-      <span className="flex items-center gap-1 text-zinc-500 flex-shrink-0">
-        <WifiOff className="w-3 h-3 text-zinc-600" />
-        {label}: <span className="text-zinc-600">Not Connected</span>
-      </span>
-    );
-  }
+  const warning = status === "expired";
 
   return (
-    <span className="flex items-center gap-1 flex-shrink-0">
-      <CheckCircle className="w-3 h-3 text-emerald-400" />
-      <span className="text-zinc-400">{label}:</span>{" "}
-      <span className="text-emerald-400 font-medium">Connected</span>
-      {lastSync && (
-        <span className="text-zinc-500 text-[11px] ml-0.5">({formatRelativeTime(lastSync)})</span>
+    <Link
+      href={href}
+      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-secondary/60 border border-border/80 hover:border-muted-foreground/40 transition-colors"
+    >
+      {warning ? (
+        <AlertCircle className="w-3 h-3 text-amber-500" />
+      ) : connected ? (
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+      ) : (
+        <WifiOff className="w-3 h-3 text-muted-foreground" />
       )}
-    </span>
+      <span className="text-[11px] font-medium text-foreground">{label}</span>
+    </Link>
   );
 }
 
-function ProviderStatusMulti({
+function MultiProviderPill({
   label,
-  lastSync,
   health,
   isLoading,
+  href,
 }: {
   label: string;
-  lastSync: string | null | undefined;
   health?: { total: number; failed: number; healthy: number };
   isLoading?: boolean;
+  href: string;
 }) {
   if (isLoading) {
-    return <span className="text-zinc-700 flex-shrink-0">{label}: —</span>;
+    return <span className="text-[11px] text-muted-foreground">{label}</span>;
   }
 
-  if (!health || health.total === 0) {
-    return (
-      <span className="flex items-center gap-1 text-zinc-500 flex-shrink-0">
-        <WifiOff className="w-3 h-3 text-zinc-600" />
-        {label}: <span className="text-zinc-600">Not Connected</span>
-      </span>
-    );
-  }
-
-  const allFailed = health.failed > 0 && health.healthy === 0;
-  const someFailed = health.failed > 0 && health.healthy > 0;
-
-  if (allFailed) {
-    return (
-      <span className="flex items-center gap-1 text-amber-400 flex-shrink-0">
-        <AlertCircle className="w-3 h-3" />
-        {label}: <span className="text-amber-300">Reconnect Required</span>
-      </span>
-    );
-  }
+  const total = health?.total ?? 0;
+  const failed = health?.failed ?? 0;
 
   return (
-    <span className="flex items-center gap-1 flex-shrink-0">
-      {someFailed ? (
-        <AlertCircle className="w-3 h-3 text-amber-400" />
+    <Link
+      href={href}
+      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-secondary/60 border border-border/80 hover:border-muted-foreground/40 transition-colors"
+    >
+      {total === 0 ? (
+        <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40" />
+      ) : failed > 0 ? (
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
       ) : (
-        <CheckCircle className="w-3 h-3 text-emerald-400" />
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
       )}
-      <span className="text-zinc-400">{label}:</span>{" "}
-      <span className={someFailed ? "text-amber-300 font-medium" : "text-emerald-400 font-medium"}>
-        {health.total} {health.total === 1 ? "Account" : "Accounts"}
-        {someFailed && ` (${health.failed} failed)`}
-      </span>
-    </span>
+      <span className="text-[11px] font-medium text-foreground">{label}</span>
+      {total > 0 && (
+        <span className="text-[10px] text-muted-foreground tabular-nums">
+          {total}
+        </span>
+      )}
+    </Link>
   );
 }

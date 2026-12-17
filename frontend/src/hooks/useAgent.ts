@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, extractApiError } from "@/lib/api";
 import { AgentOverview, AgentTask } from "@/types";
 import toast from "react-hot-toast";
 
@@ -71,8 +71,8 @@ export function useAnalyzeProject() {
         toast.success("Project analyzed successfully.");
       }
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Analysis failed.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Analysis failed."));
     },
   });
 }
@@ -90,8 +90,8 @@ export function useApproveAgentTask() {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Plan approved! Execution queued.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Failed to approve task.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to approve task."));
     },
   });
 }
@@ -108,8 +108,8 @@ export function useRejectAgentTask() {
       queryClient.invalidateQueries({ queryKey: ["agent"] });
       toast.success("Plan rejected.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Failed to reject plan.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to reject plan."));
     },
   });
 }
@@ -127,8 +127,59 @@ export function useRetryAgentTask() {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Task re-analyzed and queued.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Retry failed.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Retry failed."));
+    },
+  });
+}
+
+export function useFixAgentTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await api.agent.fixProject(taskId);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["agent"] });
+      toast.success("Safe project repair started.");
+    },
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to start repair."));
+    },
+  });
+}
+
+export function useFixAllProjects() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await api.agent.fixAll();
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["agent"] });
+      toast.success("Safe repair started for all eligible projects.");
+    },
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to start batch repair."));
+    },
+  });
+}
+
+export function useRollbackAgentTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await api.agent.rollback(taskId);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["agent"] });
+      toast.success("AI repair changes rolled back.");
+    },
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Rollback failed."));
     },
   });
 }
@@ -145,8 +196,8 @@ export function useCancelAgentTask() {
       queryClient.invalidateQueries({ queryKey: ["agent"] });
       toast.success("Task cancelled.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Failed to cancel task.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to cancel task."));
     },
   });
 }
@@ -164,8 +215,8 @@ export function useRestoreAgentTask() {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Project restored to active queue.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Failed to restore project.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to restore project."));
     },
   });
 }
@@ -182,8 +233,8 @@ export function useSetEnvVars() {
       queryClient.invalidateQueries({ queryKey: ["agent"] });
       toast.success("Environment variables saved.");
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || "Failed to save environment variables.");
+    onError: (err: unknown) => {
+      toast.error(extractApiError(err, "Failed to save environment variables."));
     },
   });
 }
@@ -221,12 +272,14 @@ export function useOneClickAgent() {
       queryClient.invalidateQueries({ queryKey: AGENT_KEYS.byProject(variables.project_id) });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["project", variables.project_id] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["github-discoveries"] });
       toast.success(data?.message || "Automation started!");
     },
-    onError: (err: any, variables) => {
+    onError: (err: unknown, variables) => {
       queryClient.invalidateQueries({ queryKey: ["agent"] });
       queryClient.invalidateQueries({ queryKey: AGENT_KEYS.byProject(variables.project_id) });
-      toast.error(err?.response?.data?.error || "Automation failed to start.");
+      toast.error(extractApiError(err, "Automation failed to start."));
     },
   });
 }

@@ -29,6 +29,17 @@ class AuditLog(TimeStampedModel):
         PROJECT_UNMAPPED = "project_unmapped", "Project Unmapped"
         PROJECT_ARCHIVED = "project_archived", "Project Archived"
         PROJECT_RESTORED = "project_restored", "Project Restored"
+        PROJECT_REMOVED_FROM_INVENTORY = (
+            "project_removed_from_inventory",
+            "Project Removed From Inventory",
+        )
+        PROJECT_RESTORED_TO_INVENTORY = (
+            "project_restored_to_inventory",
+            "Project Restored To Inventory",
+        )
+        PROJECT_CLASSIFIED = "project_classified", "Project Classified"
+        AUTOMATION_EXCLUDED = "automation_excluded", "Automation Excluded"
+        AUTOMATION_INCLUDED = "automation_included", "Automation Included"
         REPOSITORY_DISCOVERED = "repository_discovered", "Repository Discovered"
         DEPLOYMENT_DISCOVERED = "deployment_discovered", "Deployment Discovered"
         PROVIDER_CONNECTED = "provider_connected", "Provider Connected"

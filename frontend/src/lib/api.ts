@@ -71,7 +71,13 @@ apiClient.interceptors.response.use(
       _retry?: boolean;
     };
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const requestUrl = originalRequest?.url || "";
+    const isAuthRequest =
+      requestUrl.includes("/auth/login/") ||
+      requestUrl.includes("/auth/register/") ||
+      requestUrl.includes("/auth/refresh/");
+
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest) {
       if (isRefreshing) {
         return new Promise((resolve) => {
           subscribeTokenRefresh((token) => {
@@ -96,7 +102,13 @@ apiClient.interceptors.response.use(
 
         if (!currentRefresh) {
           clearTokens();
-          window.location.href = "/login";
+          if (
+            typeof window !== "undefined" &&
+            !window.location.pathname.startsWith("/login") &&
+            !window.location.pathname.startsWith("/setup")
+          ) {
+            window.location.href = "/login";
+          }
           return Promise.reject(error);
         }
 
@@ -117,7 +129,11 @@ apiClient.interceptors.response.use(
       } catch (refreshError) {
         isRefreshing = false;
         clearTokens();
-        if (typeof window !== "undefined") {
+        if (
+          typeof window !== "undefined" &&
+          !window.location.pathname.startsWith("/login") &&
+          !window.location.pathname.startsWith("/setup")
+        ) {
           window.location.href = "/login";
         }
         return Promise.reject(refreshError);
@@ -140,6 +156,7 @@ export const api = {
     logout: (refresh: string) =>
       apiClient.post("/auth/logout/", { refresh }),
     me: () => apiClient.get("/auth/me/"),
+    status: () => apiClient.get("/auth/register/"),
     register: (data: { username: string; password: string; email?: string }) =>
       apiClient.post("/auth/register/", data),
   },
@@ -157,6 +174,23 @@ export const api = {
     stats: () => apiClient.get("/projects/stats/"),
     attention: () => apiClient.get("/projects/attention/"),
     tags: () => apiClient.get("/projects/tags/"),
+    classify: (
+      id: string,
+      data: { technical_classification?: string; reason?: string; auto?: boolean }
+    ) => apiClient.post<import("@/types").ProjectDetail>(`/projects/${id}/classify/`, data),
+    removeFromInventory: (id: string, reason?: string) =>
+      apiClient.post<{ message: string; project: import("@/types").ProjectDetail }>(
+        `/projects/${id}/remove-from-inventory/`,
+        { reason }
+      ),
+    restoreToInventory: (id: string) =>
+      apiClient.post<{ message: string; project: import("@/types").ProjectDetail }>(
+        `/projects/${id}/restore-to-inventory/`
+      ),
+    excludeAutomation: (id: string) =>
+      apiClient.post<import("@/types").ProjectDetail>(`/projects/${id}/exclude-automation/`),
+    includeAutomation: (id: string) =>
+      apiClient.post<import("@/types").ProjectDetail>(`/projects/${id}/include-automation/`),
   },
 
   // GitHub
@@ -173,6 +207,28 @@ export const api = {
       apiClient.post(`/github/mappings/${id}/confirm/`),
     rejectMapping: (id: string) =>
       apiClient.post(`/github/mappings/${id}/reject/`),
+    discoveries: {
+      list: (params?: Record<string, unknown>) =>
+        apiClient.get<import("@/types").GitHubDeploymentDiscovery[]>("/github/discoveries/", {
+          params,
+        }),
+      summary: () =>
+        apiClient.get<import("@/types").GitHubDiscoverySummary>("/github/discoveries/summary/"),
+      reanalyse: () =>
+        apiClient.post<{ ok: boolean; repositories_analysed: number }>(
+          "/github/discoveries/reanalyse/",
+          {},
+          { timeout: 120000 }
+        ),
+      confirm: (id: number) =>
+        apiClient.post<import("@/types").GitHubDeploymentDiscovery>(
+          `/github/discoveries/${id}/confirm/`
+        ),
+      reject: (id: number) =>
+        apiClient.post<import("@/types").GitHubDeploymentDiscovery>(
+          `/github/discoveries/${id}/reject/`
+        ),
+    },
   },
 
   // Deployments
@@ -190,7 +246,7 @@ export const api = {
         apiClient.patch(`/deployments/accounts/${id}/relabel/`, data),
       remove: (id: string) => apiClient.delete(`/deployments/accounts/${id}/`),
       verify: (id: string) => apiClient.post(`/deployments/accounts/${id}/verify/`),
-      sync: (id: string) => apiClient.post(`/deployments/accounts/${id}/sync/`),
+      sync: (id: string) => apiClient.post(`/deployments/accounts/${id}/sync/`, {}, { timeout: 60000 }),
       summary: () => apiClient.get("/deployments/accounts/summary/"),
     },
     // Legacy (backward compat)
@@ -219,9 +275,12 @@ export const api = {
   // Sync
   sync: {
     status: () => apiClient.get("/sync/status/"),
-    all: () => apiClient.post("/sync/all/"),
-    github: () => apiClient.post("/sync/github/"),
-    deployments: () => apiClient.post("/sync/deployments/"),
+    sources: () => apiClient.get("/sync/sources/"),
+    all: () => apiClient.post("/sync/all/", {}, { timeout: 120000 }),
+    analyseAll: (run_agent_analysis = true) =>
+      apiClient.post("/sync/analyse-all/", { run_agent_analysis }, { timeout: 120000 }),
+    github: () => apiClient.post("/sync/github/", {}, { timeout: 120000 }),
+    deployments: () => apiClient.post("/sync/deployments/", {}, { timeout: 120000 }),
     history: () => apiClient.get("/sync/history/"),
     events: (limit?: number) =>
       apiClient.get("/sync/events/", { params: { limit } }),
@@ -237,6 +296,9 @@ export const api = {
       apiClient.get("/agent/by-project/", { params: { project_id: projectId } }),
     analyze: (data: { project_id?: string; all?: boolean }) =>
       apiClient.post("/agent/analyze/", data),
+    fixProject: (id: string) => apiClient.post(`/agent/tasks/${id}/fix/`),
+    fixAll: () => apiClient.post("/agent/tasks/fix-all/"),
+    rollback: (id: string) => apiClient.post(`/agent/tasks/${id}/rollback/`),
     oneClick: (data: { project_id: string; mode: "full_pipeline" | "github_push" | "deploy_only" }) =>
       apiClient.post("/agent/one-click/", data),
     approve: (id: string) => apiClient.post(`/agent/tasks/${id}/approve/`),
@@ -249,5 +311,41 @@ export const api = {
       apiClient.post(`/agent/tasks/${id}/set-env-vars/`, { env_vars }),
   },
 };
+
+export function extractApiError(err: unknown, fallback = "Something went wrong"): string {
+  const e = err as {
+    response?: {
+      data?: {
+        error?: unknown;
+        detail?: unknown;
+        message?: unknown;
+      } | string;
+    };
+    message?: string;
+  };
+  const data = e?.response?.data;
+  if (typeof data === "string" && data.trim() && !data.trim().startsWith("<")) {
+    return data.trim();
+  }
+  if (data && typeof data === "object") {
+    if (typeof data.error === "string" && data.error.trim()) {
+      return data.error.trim();
+    }
+    if (typeof data.message === "string" && data.message.trim()) {
+      return data.message.trim();
+    }
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      return data.detail.trim();
+    }
+    if (data.detail && typeof data.detail === "object") {
+      const msgs = Object.entries(data.detail as Record<string, unknown>)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+        .filter(Boolean);
+      if (msgs.length > 0) return msgs.join(" · ");
+    }
+  }
+  if (e?.message) return e.message;
+  return fallback;
+}
 
 export default apiClient;

@@ -14,19 +14,19 @@ export function ProviderBadge({
 }: ProviderBadgeProps) {
   const config = PROVIDER_CONFIG[provider as DeploymentProvider] || {
     label: provider,
-    color: "text-gray-400",
+    color: "text-muted-foreground",
     icon: "○",
   };
 
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-xs font-medium",
+        "inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-md border border-border bg-secondary/70 whitespace-nowrap",
         config.color,
         className
       )}
     >
-      {showIcon && <span className="text-[10px]">{config.icon}</span>}
+      {showIcon && <span className="text-[10px] opacity-80">{config.icon}</span>}
       {config.label}
     </span>
   );

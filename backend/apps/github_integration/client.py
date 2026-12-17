@@ -7,10 +7,30 @@ import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import requests
-from github import Github, GithubException
+from github import Github, GithubException, BadCredentialsException, RateLimitExceededException
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+
+class GitHubAPIError(Exception):
+    """Base error for GitHub API failures."""
+
+    def __init__(self, message: str, status_code: Optional[int] = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GitHubAuthError(GitHubAPIError):
+    """401 Unauthorized."""
+
+
+class GitHubPermissionError(GitHubAPIError):
+    """403 Forbidden."""
+
+
+class GitHubRateLimitError(GitHubAPIError):
+    """429/403 Rate limit exceeded."""
 
 
 class GitHubClient:
@@ -31,6 +51,7 @@ class GitHubClient:
             return {
                 "id": user.id,
                 "login": user.login,
+                "name": user.name or user.login,
                 "email": user.email or "",
                 "avatar_url": user.avatar_url,
             }
@@ -38,19 +59,42 @@ class GitHubClient:
             logger.error(f"GitHub: failed to get user: {e}")
             return None
 
-    def list_repositories(self) -> List[Dict]:
+    def list_repositories(self, raise_on_error: bool = False) -> Optional[List[Dict]]:
         """
         Return all repositories accessible to the authenticated user.
-        Includes both owned repos and organization repos.
+        Includes both owned public/private repos and organization repos via pagination.
         """
-        repos = []
+        repos: List[Dict[str, Any]] = []
         try:
             user = self._client.get_user()
             for repo in user.get_repos(type="all", sort="updated"):
                 repos.append(self._serialize_repository(repo))
+            return repos
+        except BadCredentialsException as e:
+            logger.error("GitHub: authentication failed: %s", e)
+            if raise_on_error:
+                raise GitHubAuthError("GitHub token invalid or expired (401).", status_code=401) from e
+            return None
+        except RateLimitExceededException as e:
+            logger.warning("GitHub: rate limit exceeded: %s", e)
+            if raise_on_error:
+                raise GitHubRateLimitError("GitHub API rate limit exceeded.", status_code=429) from e
+            return None
         except GithubException as e:
-            logger.error(f"GitHub: failed to list repositories: {e}")
-        return repos
+            status_code = getattr(e, "status", None)
+            logger.error("GitHub: failed to list repositories (%s): %s", status_code, e)
+            if raise_on_error:
+                if status_code == 401:
+                    raise GitHubAuthError("GitHub authentication failed (401).", status_code=401) from e
+                if status_code == 403:
+                    raise GitHubPermissionError("GitHub permission denied or rate limited (403).", status_code=403) from e
+                raise GitHubAPIError(f"GitHub API error ({status_code}): {e}", status_code=status_code) from e
+            return None
+        except Exception as e:
+            logger.error("GitHub: unexpected error listing repositories: %s", e)
+            if raise_on_error:
+                raise GitHubAPIError(f"GitHub connection error: {e}") from e
+            return None
 
     def get_repository(self, full_name: str) -> Optional[Dict]:
         """Return a single repository by full name (owner/repo)."""
@@ -84,6 +128,8 @@ class GitHubClient:
             "topics": repo.topics or [],
             "stargazers_count": repo.stargazers_count,
             "forks_count": repo.forks_count,
+            "has_pages": bool(getattr(repo, "has_pages", False)),
+            "homepage": getattr(repo, "homepage", None) or "",
         }
 
 
@@ -99,6 +145,15 @@ class GitHubOAuthClient:
         self.client_id = settings.GITHUB_CLIENT_ID
         self.client_secret = settings.GITHUB_CLIENT_SECRET
         self.redirect_uri = settings.GITHUB_REDIRECT_URI
+
+    def is_configured(self) -> bool:
+        """Return True only when real GitHub OAuth credentials are configured."""
+        cid = (self.client_id or "").strip()
+        secret = (self.client_secret or "").strip()
+        if not cid or not secret:
+            return False
+        placeholders = {"your_github_client_id", "your_github_client_secret"}
+        return cid not in placeholders and secret not in placeholders
 
     def get_authorize_url(self, state: str) -> str:
         params = {

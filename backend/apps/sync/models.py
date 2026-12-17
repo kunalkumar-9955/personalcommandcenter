@@ -12,8 +12,10 @@ class SyncJobType(models.TextChoices):
     VERCEL = "vercel", "Vercel Sync"
     NETLIFY = "netlify", "Netlify Sync"
     RENDER = "render", "Render Sync"
+    OTHER = "other", "Other Provider Sync"
     LOCAL_SCAN = "local_scan", "Local Scan"
     FULL_RECONCILIATION = "full_reconciliation", "Full Reconciliation"
+    GLOBAL_DISCOVERY = "global_discovery", "Global Discovery & Analysis"
     SINGLE_PROJECT = "single_project", "Single Project Sync"
 
 

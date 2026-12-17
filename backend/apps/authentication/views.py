@@ -134,6 +134,15 @@ class RegisterView(APIView):
 
     permission_classes = [AllowAny]
 
+    def get(self, request):
+        has_user = User.objects.exists()
+        return Response(
+            {
+                "has_user": has_user,
+                "registration_open": not has_user,
+            }
+        )
+
     def post(self, request):
         # Only allow registration if no users exist yet (first-time setup)
         if User.objects.exists():

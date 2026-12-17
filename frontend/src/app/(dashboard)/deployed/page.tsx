@@ -3,9 +3,11 @@ import { ProjectsGrid } from "@/components/projects/ProjectsGrid";
 export default function DeployedPage() {
   return (
     <ProjectsGrid
-      statusFilter="github_deployed"
-      title="GitHub + Deployed"
-      description="Projects that have both a GitHub repository and an active deployment."
+      statusFilter="deployed"
+      showFilters
+      defaultView="table"
+      title="Deployed Projects"
+      description="All projects with active or partial deployments across Vercel, Render, and Netlify."
     />
   );
 }

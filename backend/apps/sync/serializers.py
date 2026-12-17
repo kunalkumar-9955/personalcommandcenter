@@ -51,4 +51,7 @@ class SyncStatusSerializer(serializers.Serializer):
     last_local_scan = serializers.DateTimeField(allow_null=True)
     is_syncing = serializers.BooleanField()
     github_connected = serializers.BooleanField(default=False)
+    github_status = serializers.CharField(required=False, allow_blank=True, default="")
+    github_username = serializers.CharField(required=False, allow_null=True, default=None)
     provider_health = serializers.DictField(default=dict)
+    sources = serializers.ListField(required=False, default=list)

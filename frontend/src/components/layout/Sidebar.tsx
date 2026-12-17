@@ -1,215 +1,470 @@
 "use client";
 
+import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   LayoutDashboard,
+  Layers,
   Rocket,
+  Clock,
+  AlertCircle,
   Github,
   HardDrive,
-  AlertCircle,
+  Trash2,
   Archive,
+  Sparkles,
+  ListChecks,
   Activity,
+  Cloud,
+  Server,
+  Globe,
+  Users,
   Settings,
-  RefreshCw,
   Command,
   LogOut,
-  Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useDashboardStats } from "@/hooks/useProjects";
-import { useSyncAll } from "@/hooks/useSyncStatus";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useAgentOverview } from "@/hooks/useAgent";
 
-const navItems = [
-  {
-    label: "All Projects",
-    href: "/",
-    icon: LayoutDashboard,
-    countKey: "total" as const,
-  },
-  {
-    label: "Deployed",
-    href: "/deployed",
-    icon: Rocket,
-    countKey: "github_deployed" as const,
-    countColor: "bg-emerald-500/20 text-emerald-400",
-  },
-  {
-    label: "GitHub Only",
-    href: "/github-only",
-    icon: Github,
-    countKey: "github_only" as const,
-    countColor: "bg-blue-500/20 text-blue-400",
-  },
-  {
-    label: "Local Only",
-    href: "/local-only",
-    icon: HardDrive,
-    countKey: "local_only" as const,
-    countColor: "bg-amber-500/20 text-amber-400",
-  },
-  {
-    label: "Needs Review",
-    href: "/needs-review",
-    icon: AlertCircle,
-    countKey: "needs_review" as const,
-    countColor: "bg-red-500/20 text-red-400",
-    highlight: true,
-  },
-  {
-    label: "Archived",
-    href: "/archived",
-    icon: Archive,
-    countKey: "archived" as const,
-    countColor: "bg-zinc-600/30 text-zinc-500",
-  },
-];
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ElementType;
+  badge?: number;
+  badgeTone?: "neutral" | "success" | "warning" | "danger" | "primary" | "info";
+  sectionParam?: string;
+}
 
-export function Sidebar() {
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const BADGE_TONE_CLASSES: Record<NonNullable<NavItem["badgeTone"]>, string> = {
+  neutral: "bg-secondary text-muted-foreground",
+  primary: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300",
+  success: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+  warning: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  danger: "bg-red-500/15 text-red-700 dark:text-red-400",
+  info: "bg-sky-500/15 text-sky-700 dark:text-sky-400",
+};
+
+interface SidebarProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
+}
+
+function SidebarContent({
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onMobileClose,
+}: SidebarProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeSection = searchParams.get("section");
   const { data: stats } = useDashboardStats();
   const { data: agentOverview } = useAgentOverview();
-  const syncAll = useSyncAll();
   const { user, logout } = useAuthStore();
 
-  return (
-    <aside className="w-64 flex-shrink-0 bg-zinc-950 border-r border-zinc-800 flex flex-col h-screen sticky top-0">
-      {/* Logo */}
-      <div className="p-5 border-b border-zinc-800">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center">
-            <Command className="w-4 h-4 text-white" />
-          </div>
-          <div>
-            <h1 className="text-sm font-bold text-zinc-100 leading-tight">
-              Project
-            </h1>
-            <p className="text-xs text-zinc-500 leading-tight">
-              Command Center
-            </p>
-          </div>
-        </div>
-      </div>
+  const notDeployedCount =
+    stats?.not_deployed_projects ??
+    (stats ? (stats.local_only ?? 0) + (stats.github_only ?? 0) : undefined);
 
-      {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const count = stats?.[item.countKey];
-          const isActive = pathname === item.href || 
-            (item.href !== "/" && pathname.startsWith(item.href));
+  const deployedCount =
+    stats?.fully_deployed_projects ?? stats?.github_deployed;
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors group",
-                isActive
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200",
-                item.highlight && !isActive && count && count > 0
-                  ? "text-red-400 hover:text-red-300"
-                  : ""
-              )}
-            >
-              <div className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                <span>{item.label}</span>
-              </div>
-              {count !== undefined && count > 0 && (
-                <span
-                  className={cn(
-                    "text-xs px-1.5 py-0.5 rounded-full font-medium min-w-[20px] text-center",
-                    item.countColor || "bg-zinc-800 text-zinc-400"
-                  )}
-                >
-                  {count}
-                </span>
-              )}
-            </Link>
-          );
-        })}
+  const queueCount = agentOverview
+    ? (agentOverview.waiting_approval ?? 0) + (agentOverview.currently_executing ?? 0)
+    : undefined;
 
-        <div className="pt-3 mt-3 border-t border-zinc-800">
-          {/* AI Agent link */}
-          <Link
-            href="/agent"
-            className={cn(
-              "flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors",
-              pathname === "/agent" || pathname.startsWith("/agent")
-                ? "bg-indigo-600/20 text-indigo-300"
-                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-            )}
-          >
-            <div className="flex items-center gap-2.5">
-              <Sparkles className="w-4 h-4 flex-shrink-0" />
-              <span>AI Agent</span>
-            </div>
-            {agentOverview && agentOverview.waiting_approval > 0 && (
-              <span className="text-xs px-1.5 py-0.5 rounded-full font-medium min-w-[20px] text-center bg-indigo-500/20 text-indigo-400">
-                {agentOverview.waiting_approval}
-              </span>
-            )}
-          </Link>
+  const groups: NavGroup[] = [
+    {
+      title: "Overview",
+      items: [
+        { label: "Dashboard", href: "/", icon: LayoutDashboard },
+        {
+          label: "All Projects",
+          href: "/projects",
+          icon: Layers,
+          badge: stats?.total,
+          badgeTone: "neutral",
+        },
+        {
+          label: "Deployed",
+          href: "/deployed",
+          icon: Rocket,
+          badge: deployedCount,
+          badgeTone: "success",
+        },
+        {
+          label: "Not Deployed",
+          href: "/not-deployed",
+          icon: Clock,
+          badge: notDeployedCount,
+          badgeTone: "warning",
+        },
+        {
+          label: "Needs Review",
+          href: "/needs-review",
+          icon: AlertCircle,
+          badge: stats?.needs_review,
+          badgeTone: "danger",
+        },
+      ],
+    },
+    {
+      title: "Project Management",
+      items: [
+        {
+          label: "GitHub Repositories",
+          href: "/github-repos",
+          icon: Github,
+          badge: stats?.github_repositories,
+          badgeTone: "info",
+        },
+        {
+          label: "Local Projects",
+          href: "/local-only",
+          icon: HardDrive,
+          badge: stats?.local_projects ?? stats?.local_only,
+          badgeTone: "neutral",
+        },
+        {
+          label: "Removed Projects",
+          href: "/removed",
+          icon: Trash2,
+          badge: stats?.removed_projects,
+          badgeTone: "neutral",
+        },
+        {
+          label: "Archived Projects",
+          href: "/archived",
+          icon: Archive,
+          badge: stats?.archived,
+          badgeTone: "neutral",
+        },
+      ],
+    },
+    {
+      title: "Automation",
+      items: [
+        {
+          label: "AI Agent",
+          href: "/agent",
+          icon: Sparkles,
+          badge: agentOverview?.waiting_approval,
+          badgeTone: "primary",
+        },
+        {
+          label: "Deployment Queue",
+          href: "/deployment-queue",
+          icon: ListChecks,
+          badge: queueCount,
+          badgeTone: "primary",
+        },
+        { label: "Sync Activity", href: "/sync-activity", icon: Activity },
+      ],
+    },
+    {
+      title: "Integrations",
+      items: [
+        {
+          label: "GitHub",
+          href: "/settings?section=github",
+          icon: Github,
+          sectionParam: "github",
+        },
+        {
+          label: "Vercel",
+          href: "/settings?section=vercel",
+          icon: Cloud,
+          sectionParam: "vercel",
+        },
+        {
+          label: "Render",
+          href: "/settings?section=render",
+          icon: Server,
+          sectionParam: "render",
+        },
+        {
+          label: "Netlify",
+          href: "/settings?section=netlify",
+          icon: Globe,
+          sectionParam: "netlify",
+        },
+        {
+          label: "Connected Accounts",
+          href: "/settings?section=accounts",
+          icon: Users,
+          sectionParam: "accounts",
+        },
+      ],
+    },
+    {
+      title: "System",
+      items: [{ label: "Settings", href: "/settings", icon: Settings }],
+    },
+  ];
 
-          <Link
-            href="/sync-activity"
-            className={cn(
-              "flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors",
-              pathname === "/sync-activity"
-                ? "bg-zinc-800 text-zinc-100"
-                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-            )}
-          >
-            <Activity className="w-4 h-4" />
-            <span>Sync Activity</span>
-          </Link>
-          <Link
-            href="/settings"
-            className={cn(
-              "flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors",
-              pathname === "/settings"
-                ? "bg-zinc-800 text-zinc-100"
-                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-            )}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Settings</span>
-          </Link>
-        </div>
-      </nav>
+  const isItemActive = (item: NavItem): boolean => {
+    if (item.sectionParam) {
+      return pathname === "/settings" && activeSection === item.sectionParam;
+    }
+    if (item.href === "/settings") {
+      return pathname === "/settings" && !activeSection;
+    }
+    if (item.href === "/") {
+      return pathname === "/";
+    }
+    return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  };
 
-      {/* Bottom: sync + user */}
-      <div className="p-3 border-t border-zinc-800 space-y-1">
-        <button
-          onClick={() => syncAll.mutate()}
-          disabled={syncAll.isPending}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 transition-colors disabled:opacity-50"
+  const renderSidebarBody = (isMobile = false) => {
+    const isCollapsed = collapsed && !isMobile;
+
+    return (
+      <div className="flex flex-col h-full bg-card border-r border-border select-none">
+        {/* Brand header */}
+        <div
+          className={cn(
+            "h-14 flex items-center border-b border-border px-3.5",
+            isCollapsed ? "justify-center" : "justify-between"
+          )}
         >
-          <RefreshCw
-            className={cn("w-4 h-4", syncAll.isPending && "animate-spin")}
-          />
-          <span>{syncAll.isPending ? "Syncing..." : "Sync Now"}</span>
-        </button>
+          <Link
+            href="/"
+            onClick={isMobile ? onMobileClose : undefined}
+            className="flex items-center gap-2.5 min-w-0"
+          >
+            <div className="w-7 h-7 rounded-lg bg-primary flex items-center justify-center flex-shrink-0 shadow-sm">
+              <Command className="w-3.5 h-3.5 text-primary-foreground" />
+            </div>
+            {!isCollapsed && (
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-foreground tracking-tight block leading-none">
+                  Command Center
+                </span>
+                <span className="text-[11px] text-muted-foreground block mt-0.5 leading-none">
+                  Global Inventory
+                </span>
+              </div>
+            )}
+          </Link>
 
-        {user && (
-          <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-xs text-zinc-500 truncate">
-              {user.username}
-            </span>
+          {isMobile ? (
             <button
-              onClick={logout}
-              className="text-zinc-600 hover:text-zinc-400 transition-colors"
-              title="Logout"
+              type="button"
+              onClick={onMobileClose}
+              aria-label="Close navigation menu"
+              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
+          ) : (
+            !isCollapsed && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            )
+          )}
+        </div>
+
+        {/* Navigation groups */}
+        <nav
+          aria-label="Main navigation"
+          className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5"
+        >
+          {isCollapsed && (
+            <div className="flex justify-center pb-1">
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {groups.map((group) => (
+            <div key={group.title} className="space-y-1">
+              {!isCollapsed && (
+                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/75">
+                  {group.title}
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isItemActive(item);
+                  const showBadge =
+                    item.badge !== undefined && item.badge > 0 && !isCollapsed;
+
+                  return (
+                    <Link
+                      key={item.label}
+                      href={item.href}
+                      onClick={isMobile ? onMobileClose : undefined}
+                      title={isCollapsed ? item.label : undefined}
+                      className={cn(
+                        "flex items-center rounded-lg text-[13px] font-medium transition-colors",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isCollapsed
+                          ? "justify-center p-2"
+                          : "justify-between px-2.5 py-1.5",
+                        active
+                          ? "bg-primary/12 text-foreground border border-primary/20"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground border border-transparent"
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={cn(
+                            "w-4 h-4 flex-shrink-0",
+                            active ? "text-primary" : "text-muted-foreground"
+                          )}
+                        />
+                        {!isCollapsed && (
+                          <span className="truncate">{item.label}</span>
+                        )}
+                      </span>
+                      {showBadge && (
+                        <span
+                          className={cn(
+                            "text-[11px] px-1.5 py-0.5 rounded-full font-medium tabular-nums min-w-[20px] text-center leading-none",
+                            BADGE_TONE_CLASSES[item.badgeTone ?? "neutral"]
+                          )}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* Footer: user profile only (no duplicate Dark Mode toggle here) */}
+        {user && (
+          <div
+            className={cn(
+              "p-3 border-t border-border",
+              isCollapsed ? "flex justify-center" : ""
+            )}
+          >
+            {isCollapsed ? (
+              <button
+                type="button"
+                onClick={logout}
+                title={`Sign out (${user.username})`}
+                aria-label="Sign out"
+                className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            ) : (
+              <div className="flex items-center justify-between gap-2 px-1.5 py-1 rounded-lg bg-secondary/50 border border-border/60">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[11px] font-semibold flex-shrink-0">
+                    {(user.username?.[0] || "U").toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-foreground truncate">
+                      {user.username}
+                    </p>
+                    {user.github_username && (
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        @{user.github_username}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={logout}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors flex-shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
-    </aside>
+    );
+  };
+
+  return (
+    <>
+      {/* Desktop rail */}
+      <aside
+        className={cn(
+          "hidden lg:block flex-shrink-0 h-screen sticky top-0 transition-[width] duration-200",
+          collapsed ? "w-[68px]" : "w-64"
+        )}
+      >
+        {renderSidebarBody(false)}
+      </aside>
+
+      {/* Mobile drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={onMobileClose}
+          />
+          <aside className="relative w-72 max-w-[85vw] h-full z-10 shadow-2xl">
+            {renderSidebarBody(true)}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function Sidebar(props: SidebarProps) {
+  useEffect(() => {
+    if (!props.mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") props.onMobileClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [props]);
+
+  return (
+    <Suspense
+      fallback={
+        <aside className="hidden lg:block w-64 flex-shrink-0 h-screen bg-card border-r border-border" />
+      }
+    >
+      <SidebarContent {...props} />
+    </Suspense>
   );
 }

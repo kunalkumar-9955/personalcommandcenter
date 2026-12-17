@@ -12,34 +12,32 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="w-full">
         {label && (
-          <label className="block text-sm font-medium text-zinc-300 mb-1.5">
+          <label className="block text-xs font-medium text-foreground mb-1.5">
             {label}
           </label>
         )}
         <div className="relative">
           {leftIcon && (
-            <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-zinc-500">
+            <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-muted-foreground">
               {leftIcon}
             </div>
           )}
           <input
             ref={ref}
             className={cn(
-              "w-full bg-zinc-900 border border-zinc-700 rounded-lg text-sm text-zinc-100",
-              "placeholder:text-zinc-500",
-              "px-3 py-2 h-9",
-              "focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent",
+              "w-full bg-card border border-input rounded-lg text-sm text-foreground",
+              "placeholder:text-muted-foreground/75",
+              "px-3 py-1.5 h-9",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-transparent",
               "transition-colors",
               leftIcon && "pl-9",
-              error && "border-red-500 focus:ring-red-500",
+              error && "border-destructive focus-visible:ring-destructive",
               className
             )}
             {...props}
           />
         </div>
-        {error && (
-          <p className="mt-1.5 text-xs text-red-400">{error}</p>
-        )}
+        {error && <p className="mt-1.5 text-xs text-red-500">{error}</p>}
       </div>
     );
   }

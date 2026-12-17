@@ -141,95 +141,12 @@ class ScanTriggerView(APIView):
 
 
 def _direct_local_scan(location=None):
-    """
-    Run the local scanner synchronously (no Celery required).
-    Used when Redis/Celery is not available.
-    """
-    from apps.core.models import SystemSettings
-    from apps.projects.models import Project, ProjectLocalSource
-    from apps.scanner.scanner import LocalProjectScanner, DEFAULT_IGNORED_DIRS, classify_location_source
-    from apps.github_integration.matching import match_project_to_repositories, auto_apply_mappings
-    from apps.github_integration.models import GitRepository
-    from django.utils import timezone
-
-    sys_settings = SystemSettings.get_settings()
-    ignored = set(sys_settings.scanner_ignored_directories) | DEFAULT_IGNORED_DIRS
-
-    if location:
-        root_dirs = [location]
-    else:
-        locs = sys_settings.scanner_locations or []
-        root_dirs = [l["path"] for l in locs if l.get("enabled", True)] or sys_settings.scanner_root_directories
-
-    if not root_dirs:
-        return
-
-    scanner = LocalProjectScanner(root_dirs, ignored, sys_settings.scanner_max_depth)
-    scanned_projects = scanner.scan_all()
-    all_repositories = list(GitRepository.objects.filter(is_active=True))
-
-    from django.db import transaction
-    for scanned in scanned_projects:
-        with transaction.atomic():
-            # First find or create the Project, then link the source
-            existing_project = None
-            if scanned.is_github_remote and scanned.github_owner and scanned.github_repo_name:
-                existing_source = ProjectLocalSource.objects.filter(
-                    github_owner__iexact=scanned.github_owner,
-                    github_repo_name__iexact=scanned.github_repo_name,
-                ).exclude(local_path=scanned.local_path).select_related("project").first()
-                if existing_source and existing_source.project:
-                    existing_project = existing_source.project
-
-            if not existing_project:
-                # Check if a source already exists for this path
-                try:
-                    source = ProjectLocalSource.objects.get(local_path=scanned.local_path)
-                    existing_project = source.project
-                except ProjectLocalSource.DoesNotExist:
-                    pass
-
-            if not existing_project:
-                friendly = scanned.folder_name.replace("-", " ").replace("_", " ").title()
-                existing_project = Project.objects.create(friendly_name=friendly)
-
-            source_defaults = {
-                "project": existing_project,
-                "folder_name": scanned.folder_name,
-                "location_source": scanned.location_source,
-                "has_git": scanned.has_git,
-                "git_remote_url": scanned.git_remote_url,
-                "git_branch": scanned.git_branch,
-                "git_head_commit": scanned.git_head_commit,
-                "is_github_remote": scanned.is_github_remote,
-                "github_owner": scanned.github_owner,
-                "github_repo_name": scanned.github_repo_name,
-                "detected_frameworks": scanned.detected_frameworks,
-                "detected_languages": scanned.detected_languages,
-                "has_package_json": scanned.has_package_json,
-                "has_pyproject_toml": scanned.has_pyproject_toml,
-                "has_requirements_txt": scanned.has_requirements_txt,
-                "has_manage_py": scanned.has_manage_py,
-                "has_cargo_toml": scanned.has_cargo_toml,
-                "has_pom_xml": scanned.has_pom_xml,
-                "has_build_gradle": scanned.has_build_gradle,
-                "has_composer_json": scanned.has_composer_json,
-                "is_accessible": True,
-                "last_scanned_at": timezone.now(),
-            }
-
-            source, _ = ProjectLocalSource.objects.update_or_create(
-                local_path=scanned.local_path,
-                defaults=source_defaults,
-            )
-
-            if scanned.has_git and scanned.is_github_remote and all_repositories:
-                candidates = match_project_to_repositories(existing_project, all_repositories)
-                if candidates:
-                    auto_apply_mappings(existing_project, candidates)
-            existing_project.recompute_status()
-
-    logger.info(f"Direct scan complete: {len(scanned_projects)} projects found")
+    """Run the unified local discovery scan synchronously (no Celery required)."""
+    from apps.sync.tasks import run_local_discovery_sync
+    result = run_local_discovery_sync(location=location)
+    if not result.get("ok"):
+        raise RuntimeError(result.get("error") or "Local scan failed")
+    return result
 
 
 class DefaultLocationsView(APIView):

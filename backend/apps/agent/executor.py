@@ -30,7 +30,7 @@ from apps.projects.models import Project, ProjectLocalSource
 from apps.github_integration.models import GitRepository, ProjectRepositoryMapping, GitHubUserIntegration
 from apps.deployments.models import ProviderAccount, Deployment, ProjectDeploymentMapping, DeploymentProvider
 from .models import AgentTask, AgentTaskStatus
-from .analyzer import ProjectAnalyzer
+from .analyzer import ProjectAnalyzer, _select_preferred_provider_account
 from .repair import AgentAutonomousRepairer
 
 logger = logging.getLogger(__name__)
@@ -284,7 +284,63 @@ class AgentExecutor:
             self.local_source.git_branch = current_branch
             self.local_source.save()
 
-        results = dict(self.task.result_details or {})
+        # Ensure numeric GitHub repoId when deploying remotely without local clone
+        if not repo_info.get("id") and repo_info.get("full_name"):
+            try:
+                gh = GitHubUserIntegration.objects.filter(is_active=True).first()
+                gh_headers = {"Accept": "application/vnd.github+json"}
+                if gh and gh.get_access_token():
+                    gh_headers["Authorization"] = f"Bearer {gh.get_access_token()}"
+                meta_resp = requests.get(
+                    f"https://api.github.com/repos/{repo_info['full_name']}",
+                    headers=gh_headers,
+                    timeout=10,
+                )
+                if meta_resp.status_code == 200:
+                    repo_info["id"] = meta_resp.json().get("id")
+                    repo_info["default_branch"] = meta_resp.json().get("default_branch") or repo_info.get("default_branch", "main")
+            except Exception:
+                pass
+
+        # Update GitHubDeploymentDiscovery status once deployed cleanly
+        mapped_repo = self.project.github_repositories.filter(is_active=True).first()
+        if mapped_repo:
+            from apps.github_integration.models import DeploymentDiscoveryStatus, GitHubDeploymentDiscovery
+
+            GitHubDeploymentDiscovery.objects.update_or_create(
+                repository=mapped_repo,
+                provider=provider,
+                evidence_key=deployment.production_domain or deployment.provider_project_name,
+                defaults={
+                    "status": DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED if verified else DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED,
+                    "discovered_project_name": deployment.provider_project_name,
+                    "deployment_url": live_url,
+                    "repository_url": mapped_repo.html_url,
+                    "provider_account_hint": account.account_email or account.account_name,
+                    "provider_account_email": account.account_email,
+                    "provider_account_name": account.account_name,
+                    "provider_team_id": account.team_id,
+                    "provider_team_name": account.team_name,
+                    "account_connection_status": "connected",
+                    "last_verified_at": timezone.now() if verified else None,
+                    "is_account_unknown": False,
+                    "is_account_connected": True,
+                    "connection_required": False,
+                    "connected_account": account,
+                    "matched_deployment": deployment,
+                    "deployment_state": deployment.status,
+                    "last_deployment_at": deployment.deployed_at,
+                    "is_url_live": verified,
+                    "http_status_code": http_status,
+                    "commit_verified": True,
+                    "reason": f"Deployed directly via AI Agent to {provider} account {account.account_email or account.display_name}.",
+                },
+            )
+            mapped_repo.deployment_discovery_status = (
+                DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED if verified else DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED
+            )
+            mapped_repo.last_discovery_at = timezone.now()
+            mapped_repo.save(update_fields=["deployment_discovery_status", "last_discovery_at", "updated_at"])
         results["github_repo_url"] = repo_data.get("html_url", repo_url)
         results["github_owner"] = owner
         results["github_repo_name"] = target_repo_name
@@ -469,6 +525,27 @@ class AgentExecutor:
                 self._log("deploy", "Cannot deploy: no GitHub repository connected.", "error")
                 return False, None
 
+        # Ensure numeric GitHub repoId when deploying remotely without local clone
+        if not repo_info.get("id") and repo_info.get("full_name"):
+            try:
+                gh = GitHubUserIntegration.objects.filter(is_active=True).first()
+                gh_headers = {"Accept": "application/vnd.github+json"}
+                if gh and gh.get_access_token():
+                    gh_headers["Authorization"] = f"Bearer {gh.get_access_token()}"
+                meta_resp = requests.get(
+                    f"https://api.github.com/repos/{repo_info['full_name']}",
+                    headers=gh_headers,
+                    timeout=10,
+                )
+                if meta_resp.status_code == 200:
+                    repo_info["id"] = meta_resp.json().get("id")
+                    repo_info["default_branch"] = (
+                        meta_resp.json().get("default_branch")
+                        or repo_info.get("default_branch", "main")
+                    )
+            except Exception:
+                pass
+
         # MULTI-SERVICE FULL-STACK DISPATCH
         if deploy_plan.get("is_multi_service"):
             return self._execute_multi_service_deployment(repo_info, deploy_plan)
@@ -479,9 +556,13 @@ class AgentExecutor:
 
         account = None
         if account_id:
-            account = ProviderAccount.objects.filter(id=account_id, is_active=True).first()
+            account = ProviderAccount.objects.filter(id=account_id, is_active=True, status="active").first()
+        if provider == "vercel" and (not account or (account.account_email or "").lower() != "kunalkr42011@gmail.com"):
+            preferred_vc = _select_preferred_provider_account("vercel")
+            if preferred_vc and (not account or not account.deployments.filter(project=self.project, is_active=True).exists()):
+                account = preferred_vc
         if not account:
-            account = ProviderAccount.objects.filter(provider=provider, is_active=True, status="active").first()
+            account = _select_preferred_provider_account(provider)
 
         if not account:
             self._log("deploy", f"No active {provider.title()} account connected in Project Command Center.", "error")
@@ -567,6 +648,46 @@ class AgentExecutor:
                 "confirmed_at": timezone.now(),
             },
         )
+
+        # Update GitHubDeploymentDiscovery status once deployed cleanly
+        mapped_repo = self.project.github_repositories.filter(is_active=True).first()
+        if mapped_repo:
+            from apps.github_integration.models import DeploymentDiscoveryStatus, GitHubDeploymentDiscovery
+
+            GitHubDeploymentDiscovery.objects.update_or_create(
+                repository=mapped_repo,
+                provider=provider,
+                evidence_key=deployment.production_domain or deployment.provider_project_name,
+                defaults={
+                    "status": DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED if verified else DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED,
+                    "discovered_project_name": deployment.provider_project_name,
+                    "deployment_url": live_url,
+                    "repository_url": mapped_repo.html_url,
+                    "provider_account_hint": account.account_email or account.account_name,
+                    "provider_account_email": account.account_email,
+                    "provider_account_name": account.account_name,
+                    "provider_team_id": account.team_id,
+                    "provider_team_name": account.team_name,
+                    "account_connection_status": "connected",
+                    "last_verified_at": timezone.now() if verified else None,
+                    "is_account_unknown": False,
+                    "is_account_connected": True,
+                    "connection_required": False,
+                    "connected_account": account,
+                    "matched_deployment": deployment,
+                    "deployment_state": deployment.status,
+                    "last_deployment_at": deployment.deployed_at,
+                    "is_url_live": verified,
+                    "http_status_code": http_status,
+                    "commit_verified": True,
+                    "reason": f"Deployed directly via AI Agent to {provider} account {account.account_email or account.display_name}.",
+                },
+            )
+            mapped_repo.deployment_discovery_status = (
+                DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED if verified else DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED
+            )
+            mapped_repo.last_discovery_at = timezone.now()
+            mapped_repo.save(update_fields=["deployment_discovery_status", "last_discovery_at", "updated_at"])
 
         results = dict(self.task.result_details or {})
         results["live_url"] = live_url
@@ -662,8 +783,8 @@ class AgentExecutor:
         fe_provider = deploy_plan.get("frontend_provider", "vercel")
         be_provider = deploy_plan.get("backend_provider", "render")
 
-        fe_acc = ProviderAccount.objects.filter(provider=fe_provider, is_active=True, status="active").first()
-        be_acc = ProviderAccount.objects.filter(provider=be_provider, is_active=True, status="active").first()
+        fe_acc = _select_preferred_provider_account(fe_provider)
+        be_acc = _select_preferred_provider_account(be_provider)
 
         if not fe_acc:
             self._log("deploy", f"Missing active {fe_provider.title()} account.", "error")
@@ -1107,17 +1228,18 @@ class AgentExecutor:
         output_dir = fe_service.get("output_directory") or config.get("output_directory", "")
         root_dir = custom_root_dir if custom_root_dir is not None else (fe_service.get("root_directory") or config.get("root_directory"))
 
-        # Inspect local package.json to detect Vite
+        # Inspect local package.json to detect Vite (guard when deploying remote GitHub repo without local folder)
         is_vite = False
-        target_dir = Path(self.local_path) / root_dir if root_dir else Path(self.local_path)
-        pkg_json = target_dir / "package.json"
-        if pkg_json.exists():
-            try:
-                pkg_text = pkg_json.read_text(encoding="utf-8", errors="ignore").lower()
-                if "vite" in pkg_text:
-                    is_vite = True
-            except Exception:
-                pass
+        if self.local_path and os.path.exists(self.local_path):
+            target_dir = Path(self.local_path) / root_dir if root_dir else Path(self.local_path)
+            pkg_json = target_dir / "package.json"
+            if pkg_json.exists():
+                try:
+                    pkg_text = pkg_json.read_text(encoding="utf-8", errors="ignore").lower()
+                    if "vite" in pkg_text:
+                        is_vite = True
+                except Exception:
+                    pass
         if "vite" in str(build_cmd).lower() or output_dir == "dist":
             is_vite = True
 
@@ -1170,19 +1292,33 @@ class AgentExecutor:
         elif resp.status_code == 409:
             get_resp = _req("GET", f"https://api.vercel.com/v9/projects/{project_name}", headers=headers, timeout=15)
             if get_resp.status_code == 200:
-                project_data = get_resp.json()
-                patch_payload = {"ssoProtection": None}
-                if root_dir:
-                    patch_payload["rootDirectory"] = root_dir
-                if arch_framework == "nextjs":
-                    patch_payload["framework"] = "nextjs"
-                    patch_payload["outputDirectory"] = None
-                    patch_payload["buildCommand"] = None
-                elif is_vite:
-                    patch_payload["framework"] = "vite"
-                    patch_payload["outputDirectory"] = "dist"
-                    patch_payload["buildCommand"] = build_cmd or "npm run build"
-                _req("PATCH", f"https://api.vercel.com/v9/projects/{project_name}", headers=headers, json=patch_payload, timeout=15)
+                existing_pdata = get_resp.json()
+                existing_repo = (existing_pdata.get("link") or {}).get("repo") or ""
+                target_repo = repo_info.get("full_name") or ""
+                if existing_repo and target_repo and existing_repo.lower() != target_repo.lower():
+                    alt_name = f"{project_name[:85]}-pcc"
+                    payload["name"] = alt_name
+                    alt_resp = _req("POST", create_url, headers=headers, json=payload, timeout=20)
+                    if alt_resp.status_code in [200, 201]:
+                        project_name = alt_name
+                        project_data = alt_resp.json()
+                if not project_data:
+                    project_data = existing_pdata
+                    patch_payload = {"ssoProtection": None}
+                    if root_dir:
+                        patch_payload["rootDirectory"] = root_dir
+                    if arch_framework == "nextjs":
+                        patch_payload["framework"] = "nextjs"
+                        patch_payload["outputDirectory"] = None
+                        patch_payload["buildCommand"] = None
+                    elif is_vite:
+                        patch_payload["framework"] = "vite"
+                        patch_payload["outputDirectory"] = "dist"
+                        patch_payload["buildCommand"] = build_cmd or "npm run build"
+                    _req("PATCH", f"https://api.vercel.com/v9/projects/{project_name}", headers=headers, json=patch_payload, timeout=15)
+        elif resp.status_code not in [200, 201]:
+            self._log("vercel", f"Vercel project creation failed ({resp.status_code}): {resp.text[:300]}", "error")
+            return "", "", ""
 
         project_id = project_data.get("id", project_name)
 
@@ -1276,10 +1412,11 @@ class AgentExecutor:
         build_cmd = be_service.get("build_command") or config.get("build_command")
         start_cmd = be_service.get("start_command") or config.get("start_command")
 
-        target_dir = Path(self.local_path) / (root_dir or "")
-        if (target_dir / "config" / "wsgi.py").exists() or (target_dir / "manage.py").exists():
-            build_cmd = "pip install -r requirements.txt"
-            start_cmd = "gunicorn config.wsgi:application --bind 0.0.0.0:$PORT"
+        if self.local_path and os.path.exists(self.local_path):
+            target_dir = Path(self.local_path) / (root_dir or "")
+            if (target_dir / "config" / "wsgi.py").exists() or (target_dir / "manage.py").exists():
+                build_cmd = "pip install -r requirements.txt"
+                start_cmd = "gunicorn config.wsgi:application --bind 0.0.0.0:$PORT"
 
         owner_id = ""
         owners_resp = requests.get("https://api.render.com/v1/owners", headers=headers, timeout=15)

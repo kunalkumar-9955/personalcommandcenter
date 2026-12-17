@@ -50,6 +50,25 @@ class GitRepository(TimeStampedModel):
 
     is_active = models.BooleanField(default=True)
 
+    # Part A: Automatic GitHub deployment discovery summary
+    deployment_discovery_status = models.CharField(
+        max_length=40,
+        choices=[
+            ("deployment_verified", "Deployment Verified"),
+            ("deployment_detected_unverified", "Deployment Detected But Not Verified"),
+            ("possibly_deployed", "Possibly Deployed"),
+            ("account_connection_required", "Account Connection Required"),
+            ("no_deployment_evidence", "No Deployment Evidence"),
+            ("deployment_failed", "Deployment Failed"),
+            ("needs_review", "Needs Review"),
+        ],
+        default="no_deployment_evidence",
+        db_index=True,
+    )
+    last_discovery_at = models.DateTimeField(null=True, blank=True)
+    detected_workflows = models.JSONField(default=list, blank=True)
+    detected_config_files = models.JSONField(default=list, blank=True)
+
     # Linked project (set when matched)
     project = models.ForeignKey(
         Project,
@@ -74,6 +93,109 @@ class GitRepository(TimeStampedModel):
     @property
     def github_url(self):
         return self.html_url
+
+
+class DeploymentDiscoveryStatus(models.TextChoices):
+    DEPLOYMENT_VERIFIED = "deployment_verified", "Deployment Verified"
+    DEPLOYMENT_DETECTED_UNVERIFIED = (
+        "deployment_detected_unverified",
+        "Deployment Detected But Not Verified",
+    )
+    POSSIBLY_DEPLOYED = "possibly_deployed", "Possibly Deployed"
+    ACCOUNT_CONNECTION_REQUIRED = (
+        "account_connection_required",
+        "Account Connection Required",
+    )
+    NO_DEPLOYMENT_EVIDENCE = "no_deployment_evidence", "No Deployment Evidence"
+    DEPLOYMENT_FAILED = "deployment_failed", "Deployment Failed"
+    NEEDS_REVIEW = "needs_review", "Needs Review"
+
+
+class GitHubDeploymentDiscovery(models.Model):
+    """
+    Stores automatic deployment discovery evidence analysed from a GitHub repository,
+    linking GitHub evidence to provider projects/deployments and connected accounts.
+    """
+
+    repository = models.ForeignKey(
+        GitRepository,
+        on_delete=models.CASCADE,
+        related_name="deployment_discoveries",
+    )
+    provider = models.CharField(max_length=50, db_index=True)
+    evidence_key = models.CharField(max_length=255)
+    status = models.CharField(
+        max_length=40,
+        choices=DeploymentDiscoveryStatus.choices,
+        default=DeploymentDiscoveryStatus.NEEDS_REVIEW,
+        db_index=True,
+    )
+    discovered_project_name = models.CharField(max_length=255, blank=True)
+    deployment_url = models.URLField(max_length=512, blank=True)
+    repository_url = models.URLField(max_length=512, blank=True)
+    provider_account_hint = models.CharField(max_length=255, blank=True)
+    provider_account_email = models.EmailField(blank=True)
+    provider_account_name = models.CharField(max_length=255, blank=True)
+    provider_team_id = models.CharField(max_length=255, blank=True)
+    provider_team_name = models.CharField(max_length=255, blank=True)
+    account_connection_status = models.CharField(
+        max_length=32,
+        choices=[
+            ("connected", "Connected"),
+            ("connection_required", "Account Connection Required"),
+            ("unknown", "Unknown"),
+            ("not_applicable", "Not Applicable"),
+        ],
+        default="not_applicable",
+        db_index=True,
+    )
+    last_verified_at = models.DateTimeField(null=True, blank=True)
+    is_account_unknown = models.BooleanField(default=False)
+    is_account_connected = models.BooleanField(default=False)
+    connection_required = models.BooleanField(default=False, db_index=True)
+
+    connected_account = models.ForeignKey(
+        "deployments.ProviderAccount",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="github_discoveries",
+    )
+    matched_deployment = models.ForeignKey(
+        "deployments.Deployment",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="github_discoveries",
+    )
+
+    deployment_state = models.CharField(max_length=64, blank=True)
+    last_deployment_at = models.DateTimeField(null=True, blank=True)
+    is_url_live = models.BooleanField(null=True, blank=True)
+    http_status_code = models.IntegerField(null=True, blank=True)
+    commit_verified = models.BooleanField(default=False)
+
+    evidence_sources = models.JSONField(default=list, blank=True)
+    evidence_details = models.JSONField(default=dict, blank=True)
+    reason = models.TextField(blank=True)
+
+    user_review_status = models.CharField(max_length=20, default="pending")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [["repository", "provider", "evidence_key"]]
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(fields=["status", "provider"]),
+            models.Index(fields=["connection_required"]),
+        ]
+        verbose_name = "GitHub Deployment Discovery"
+        verbose_name_plural = "GitHub Deployment Discoveries"
+
+    def __str__(self):
+        return f"{self.repository.full_name} [{self.provider}] -> {self.status}"
 
 
 class ProjectRepositoryMapping(TimeStampedModel):

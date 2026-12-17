@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, HardDrive, Github } from "lucide-react";
+import { AlertCircle, HardDrive, Github, ArrowRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { AttentionData } from "@/types";
@@ -18,74 +18,69 @@ export function AttentionPanel() {
 
   if (!data) return null;
 
-  const hasItems =
-    data.local_only > 0 || data.github_only > 0 || data.needs_review > 0;
+  const items = [
+    data.local_only > 0 && {
+      icon: HardDrive,
+      count: data.local_only,
+      label: "local-only projects without a GitHub repository",
+      href: "/local-only",
+      tone: "text-amber-600 dark:text-amber-400",
+    },
+    data.github_only > 0 && {
+      icon: Github,
+      count: data.github_only,
+      label: "GitHub repositories not yet deployed",
+      href: "/github-only",
+      tone: "text-blue-600 dark:text-blue-400",
+    },
+    data.needs_review > 0 && {
+      icon: AlertCircle,
+      count: data.needs_review,
+      label: "ambiguous project mappings awaiting review",
+      href: "/needs-review",
+      tone: "text-red-600 dark:text-red-400",
+    },
+  ].filter(Boolean) as Array<{
+    icon: React.ElementType;
+    count: number;
+    label: string;
+    href: string;
+    tone: string;
+  }>;
 
-  if (!hasItems) return null;
+  if (items.length === 0) return null;
 
   return (
-    <div className="bg-zinc-900 border border-amber-500/20 rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <AlertCircle className="w-4 h-4 text-amber-400" />
-        <h3 className="text-sm font-semibold text-amber-400">ATTENTION REQUIRED</h3>
+    <div className="saas-card rounded-xl border-l-2 border-l-amber-500 p-4">
+      <div className="flex items-center gap-2 mb-2.5">
+        <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+        <span className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Action Recommended
+        </span>
       </div>
-
-      <div className="space-y-2">
-        {data.local_only > 0 && (
-          <AttentionItem
-            icon={<HardDrive className="w-4 h-4 text-amber-400" />}
-            count={data.local_only}
-            label="projects exist only locally — never pushed to GitHub"
-            href="/local-only"
-            color="text-amber-400"
-          />
-        )}
-        {data.github_only > 0 && (
-          <AttentionItem
-            icon={<Github className="w-4 h-4 text-blue-400" />}
-            count={data.github_only}
-            label="GitHub projects have not been deployed yet"
-            href="/github-only"
-            color="text-blue-400"
-          />
-        )}
-        {data.needs_review > 0 && (
-          <AttentionItem
-            icon={<AlertCircle className="w-4 h-4 text-red-400" />}
-            count={data.needs_review}
-            label="projects could not be confidently matched"
-            href="/needs-review"
-            color="text-red-400"
-          />
-        )}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        {items.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-secondary/40 hover:bg-accent border border-border/70 transition-colors text-xs"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${item.tone}`} />
+                <span className="text-muted-foreground truncate">
+                  <span className={`font-semibold tabular-nums ${item.tone}`}>
+                    {item.count}
+                  </span>{" "}
+                  {item.label}
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+            </Link>
+          );
+        })}
       </div>
     </div>
-  );
-}
-
-function AttentionItem({
-  icon,
-  count,
-  label,
-  href,
-  color,
-}: {
-  icon: React.ReactNode;
-  count: number;
-  label: string;
-  href: string;
-  color: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="flex items-center gap-3 text-sm hover:bg-zinc-800 rounded-lg p-2 -mx-2 transition-colors"
-    >
-      {icon}
-      <span className="text-zinc-400">
-        <span className={`font-semibold ${color}`}>{count}</span> {label}
-      </span>
-      <span className="ml-auto text-xs text-zinc-600">View →</span>
-    </Link>
   );
 }

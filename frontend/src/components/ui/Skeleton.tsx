@@ -4,7 +4,7 @@ export function Skeleton({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "animate-pulse rounded-md bg-zinc-800",
+        "animate-pulse rounded-md bg-muted",
         className
       )}
     />
@@ -13,19 +13,18 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function ProjectCardSkeleton() {
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5">
-      <div className="flex items-start justify-between mb-4">
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="h-6 w-20 rounded-full" />
+    <div className="saas-card rounded-xl p-5 space-y-3">
+      <div className="flex items-start justify-between">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-5 w-20 rounded-full" />
       </div>
       <div className="space-y-2">
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-3/4" />
-        <Skeleton className="h-4 w-2/4" />
+        <Skeleton className="h-3.5 w-full" />
+        <Skeleton className="h-3.5 w-3/4" />
       </div>
-      <div className="flex gap-2 mt-4">
-        <Skeleton className="h-7 w-24 rounded-lg" />
-        <Skeleton className="h-7 w-20 rounded-lg" />
+      <div className="flex gap-2 pt-2">
+        <Skeleton className="h-7 w-20 rounded-md" />
+        <Skeleton className="h-7 w-20 rounded-md" />
       </div>
     </div>
   );
@@ -33,9 +32,13 @@ export function ProjectCardSkeleton() {
 
 export function StatCardSkeleton() {
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-      <Skeleton className="h-4 w-24 mb-2" />
-      <Skeleton className="h-10 w-16" />
+    <div className="saas-card rounded-xl p-5 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-3.5 w-24" />
+        <Skeleton className="h-7 w-7 rounded-lg" />
+      </div>
+      <Skeleton className="h-7 w-16" />
+      <Skeleton className="h-3 w-32" />
     </div>
   );
 }

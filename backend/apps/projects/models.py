@@ -19,7 +19,11 @@ class ProjectStatus(models.TextChoices):
     LOCAL_ONLY = "local_only", "LOCAL ONLY"
     GITHUB_ONLY = "github_only", "GITHUB ONLY"
     GITHUB_DEPLOYED = "github_deployed", "GITHUB + DEPLOYED"
+    DEPLOYED_ONLY = "deployed_only", "DEPLOYED ONLY"
     NEEDS_REVIEW = "needs_review", "NEEDS REVIEW"
+    LOCAL_NOT_FOUND = "local_not_found", "LOCAL NOT FOUND"
+    PARTIALLY_DEPLOYED = "partially_deployed", "PARTIALLY DEPLOYED"
+    FULLY_DEPLOYED = "fully_deployed", "FULLY DEPLOYED"
     ARCHIVED = "archived", "ARCHIVED"
 
 
@@ -31,6 +35,27 @@ class ProjectType(models.TextChoices):
     CLI = "cli", "CLI Tool"
     LIBRARY = "library", "Library / Package"
     OTHER = "other", "Other"
+
+
+class TechnicalClassification(models.TextChoices):
+    SOFTWARE_PROJECT = "software_project", "Software Project"
+    WEB_APPLICATION = "web_application", "Web Application"
+    MOBILE_APPLICATION = "mobile_application", "Mobile Application"
+    AI_ML_PROJECT = "ai_ml_project", "AI / ML Project"
+    DATA_SCIENCE_PROJECT = "data_science_project", "Data Science Project"
+    BACKEND_API_PROJECT = "backend_api_project", "Backend API Project"
+    DEVELOPER_TOOL = "developer_tool", "Developer Tool / Script"
+    COLLEGE_ASSIGNMENT = "college_assignment", "College / Academic Assignment"
+    DOCUMENTATION_NOTES = "documentation_notes", "Documentation / Notes"
+    NON_TECHNICAL = "non_technical", "Non-Technical Repository"
+    NEEDS_REVIEW = "needs_review", "Needs Review"
+
+
+NON_TECHNICAL_CLASSIFICATIONS = {
+    TechnicalClassification.COLLEGE_ASSIGNMENT,
+    TechnicalClassification.DOCUMENTATION_NOTES,
+    TechnicalClassification.NON_TECHNICAL,
+}
 
 
 class Project(TimeStampedModel):
@@ -66,6 +91,25 @@ class Project(TimeStampedModel):
     is_archived = models.BooleanField(default=False, db_index=True)
     archived_at = models.DateTimeField(null=True, blank=True)
 
+    # Part B: Technical classification & inventory/automation controls
+    technical_classification = models.CharField(
+        max_length=32,
+        choices=TechnicalClassification.choices,
+        default=TechnicalClassification.NEEDS_REVIEW,
+        db_index=True,
+    )
+    classification_confidence = models.FloatField(default=0.0)
+    classification_reason = models.TextField(blank=True)
+    classification_is_manual = models.BooleanField(default=False)
+    is_technical = models.BooleanField(default=True, db_index=True)
+
+    is_removed_from_inventory = models.BooleanField(default=False, db_index=True)
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removal_reason = models.TextField(blank=True)
+
+    is_automation_excluded = models.BooleanField(default=False, db_index=True)
+    automation_excluded_at = models.DateTimeField(null=True, blank=True)
+
     # Sync tracking
     last_synced_at = models.DateTimeField(null=True, blank=True)
     last_successful_sync_at = models.DateTimeField(null=True, blank=True)
@@ -96,32 +140,99 @@ class Project(TimeStampedModel):
         This is the single source of truth for status classification.
         Called whenever related data changes.
         """
-        from apps.github_integration.models import GitRepository
-        from apps.deployments.models import Deployment
+        from apps.agent.models import AgentTask, AgentTaskStatus
+        from apps.github_integration.models import (
+            DeploymentDiscoveryStatus,
+            GitHubDeploymentDiscovery,
+        )
 
         has_github = self.github_repositories.filter(is_active=True).exists()
-        has_deployment = self.deployments.filter(
-            is_active=True,
-            status__in=["ready", "active", "live"],
+        all_deployments = self.deployments.filter(is_active=True)
+        verified_deployments = all_deployments.filter(status__in=["ready", "active", "live"])
+
+        # Include verified or live/detected deployments discovered via GitHub
+        # (even when the hosting provider account is not yet connected/known)
+        discoveries = list(
+            GitHubDeploymentDiscovery.objects.filter(repository__project=self).exclude(
+                user_review_status="rejected"
+            )
+        )
+        has_live_discovered_deploy = any(
+            d.status == DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED
+            or (
+                d.status
+                in (
+                    DeploymentDiscoveryStatus.ACCOUNT_CONNECTION_REQUIRED,
+                    DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED,
+                )
+                and bool(d.deployment_url)
+                and (
+                    d.is_url_live is True
+                    or bool((d.evidence_details or {}).get("github_deployments_count", 0))
+                )
+            )
+            for d in discoveries
+        )
+        has_any_discovered_deploy = any(
+            d.status
+            in (
+                DeploymentDiscoveryStatus.DEPLOYMENT_VERIFIED,
+                DeploymentDiscoveryStatus.ACCOUNT_CONNECTION_REQUIRED,
+                DeploymentDiscoveryStatus.DEPLOYMENT_DETECTED_UNVERIFIED,
+                DeploymentDiscoveryStatus.DEPLOYMENT_FAILED,
+            )
+            and bool(d.deployment_url)
+            for d in discoveries
+        )
+
+        has_deployment = verified_deployments.exists() or has_live_discovered_deploy
+        has_any_deployment = all_deployments.exists() or has_any_discovered_deploy
+
+        has_local_sources = self.local_sources.exists()
+        has_accessible_local = (
+            self.local_sources.filter(is_accessible=True).exists() if has_local_sources else False
+        )
+
+        pending_repo_mapping = self.repository_mappings.filter(
+            is_confirmed=False,
+            is_rejected=False,
+            confidence__gte=0.3,
         ).exists()
+        pending_dep_mapping = self.deployment_mappings.filter(
+            is_confirmed=False,
+            is_rejected=False,
+            confidence__gte=0.3,
+        ).exists()
+
+        agent_task = (
+            AgentTask.objects.filter(project=self)
+            .exclude(status=AgentTaskStatus.CANCELLED)
+            .exclude(is_excluded=True)
+            .order_by("-updated_at")
+            .first()
+        )
+        agent_dep_status = agent_task.deployment_status if agent_task else ""
 
         if self.is_archived:
             new_status = ProjectStatus.ARCHIVED
+        elif has_local_sources and not has_accessible_local:
+            new_status = ProjectStatus.LOCAL_NOT_FOUND
+        elif (not has_github and pending_repo_mapping) or (not has_any_deployment and pending_dep_mapping):
+            new_status = ProjectStatus.NEEDS_REVIEW
+        elif has_any_deployment and (
+            agent_dep_status == "partially_deployed"
+            or not has_deployment
+            or all_deployments.exclude(status__in=["ready", "active", "live"]).exists()
+        ):
+            new_status = ProjectStatus.PARTIALLY_DEPLOYED
+        elif agent_dep_status == "fully_deployed" and has_deployment:
+            new_status = ProjectStatus.FULLY_DEPLOYED
         elif has_github and has_deployment:
             new_status = ProjectStatus.GITHUB_DEPLOYED
-        elif has_github and not has_deployment:
+        elif not has_github and has_deployment:
+            new_status = ProjectStatus.DEPLOYED_ONLY
+        elif has_github:
             new_status = ProjectStatus.GITHUB_ONLY
-        elif not has_github:
-            # Check if there's an unconfirmed match pending review
-            pending_mapping = self.repository_mappings.filter(
-                is_confirmed=False,
-                is_rejected=False,
-                confidence__gte=0.3,
-            ).exists()
-            if pending_mapping:
-                new_status = ProjectStatus.NEEDS_REVIEW
-            else:
-                new_status = ProjectStatus.LOCAL_ONLY
         else:
             new_status = ProjectStatus.LOCAL_ONLY
 
